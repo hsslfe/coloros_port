@@ -1,4 +1,4 @@
-name: Veux ColorOS - OTA staging
+name: Veux ColorOS - port pipeline
 on:
   workflow_dispatch:
   push:
@@ -6,161 +6,106 @@ on:
       - COS16/OOS16
     paths:
       - '.github/workflows/veux-ota-stage.yml'
+  # A workflow edit runs only tests; a manual dispatch runs the full pipeline.
 permissions:
   contents: read
 concurrency:
   group: veux-coloros-staging
   cancel-in-progress: false
 jobs:
-  validate:
+  port:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
           ref: veux-cos16
           persist-credentials: false
-      - name: Test port engineering tools
+      - name: Validate porting tools
         run: |
           python3 -m compileall -q tools
           python3 -m unittest discover -s tools -p 'test_veux*.py' -v
-  stage:
-    if: github.event_name == 'workflow_dispatch'
-    needs: validate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: veux-cos16
-          persist-credentials: false
-      - name: Test staging tools
-        run: python3 -m unittest discover -s tools -p 'test_veux*.py'
-      - name: Prepare runner disk
+      - name: Prepare build environment
+        if: github.event_name == 'workflow_dispatch'
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          sudo apt-get update -qq
+          sudo apt-get install -y aria2 aapt
+          mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h .
-      - name: Restore verified ColorOS archive
+      - name: Restore ColorOS archive
+        if: github.event_name == 'workflow_dispatch'
         id: donor_cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/roms/donor.zip
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
-      - name: Download ColorOS donor
+      - name: Acquire and verify ColorOS donor
+        if: github.event_name == 'workflow_dispatch'
         env:
-          DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/roms"
-          dest="$RUNNER_TEMP/roms/donor.zip"
-          expected=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["donor"]["reported_md5"])')
-          if [[ -f "$dest" ]] && printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
-            echo "Using verified cached ColorOS ROM"
-            exit 0
-          fi
-          rm -f "$dest"
-          if [[ -z "$DONOR_URL" ]]; then
-            echo "::error::Set COLOROS_DONOR_URL to a fresh full donor OTA URL."
-            exit 1
-          fi
-          case "$DONOR_URL" in
-            https://*.allawnfs.com/*|https://*.allawntech.com/*) ;;
-            *) echo "::error::Expected an official HTTPS OPLUS OTA download URL."; exit 1 ;;
-          esac
-          mkdir -p "$RUNNER_TEMP/roms"
-          dest="$RUNNER_TEMP/roms/donor.zip"
-          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 30 --retry 2 --write-out 'ColorOS HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "$DONOR_URL" &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          while kill -0 "$pid" 2>/dev/null; do
-            if [[ -f "$dest" ]]; then echo "ColorOS bytes on disk: $(stat -c %s "$dest")"; fi
-            sleep 15
-          done
-          wait "$pid" || { echo "::error::ColorOS donor download failed"; exit 1; }
-          trap - EXIT
-          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["donor"]["reported_md5"]+"  "+sys.argv[1])' "$dest" | md5sum --check
-      - name: Save verified ColorOS archive immediately
-        if: steps.donor_cache.outputs.cache-hit != 'true'
+          COLOROS_DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
+          COLOROS_DONOR_MIRROR_URL: ${{ secrets.COLOROS_DONOR_MIRROR_URL }}
+        run: python3 tools/veux_download.py donor "$RUNNER_TEMP/roms/donor.zip"
+      - name: Save verified ColorOS archive
+        if: github.event_name == 'workflow_dispatch' && steps.donor_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/roms/donor.zip
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
-      - name: Restore verified Xiaomi archive
+      - name: Restore Xiaomi archive
+        if: github.event_name == 'workflow_dispatch'
         id: base_cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/roms/base.zip
           key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
-      - name: Download Xiaomi base
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_url=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["download_url"])')
-          expected=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["reported_md5"])')
-          path_suffix="${base_url#https://bigota.d.miui.com}"
-          if [[ "$path_suffix" != /OS1.0.9.0.TKCINXM/miui_VEUXINGlobal_OS1.0.9.0.TKCINXM_51ad1ccfae_13.0.zip ]]; then
-            echo "::error::Unexpected pinned Xiaomi ROM path"
-            exit 1
-          fi
-          dest="$RUNNER_TEMP/roms/base.zip"
-          if [[ -f "$dest" ]] && printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
-            echo "Using verified cached Xiaomi ROM"
-            exit 0
-          fi
-          hosts=(cdnorg.d.miui.com hugeota.d.miui.com bn.d.miui.com bigota.d.miui.com bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com)
-          for host in "${hosts[@]}"; do
-            echo "Trying Xiaomi CDN: $host"
-            rm -f "$dest"
-            curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 20 --speed-limit 10240 --speed-time 60 --max-time 5400 --retry 1 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "https://$host$path_suffix" &
-            pid=$!
-            trap 'kill "$pid" 2>/dev/null || true' EXIT
-            while kill -0 "$pid" 2>/dev/null; do
-              if [[ -f "$dest" ]]; then echo "Xiaomi bytes on disk: $(stat -c %s "$dest")"; fi
-              sleep 15
-            done
-            if wait "$pid"; then
-              trap - EXIT
-              if printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
-                echo "Verified Xiaomi ROM from $host"
-                exit 0
-              fi
-              echo "::warning::Checksum mismatch from $host; trying another mirror"
-            else
-              trap - EXIT
-              echo "::warning::Download failed from $host; trying another mirror"
-            fi
-          done
-          rm -f "$dest"
-          echo "::error::All Xiaomi CDN candidates failed download or checksum validation"
-          exit 1
-      - name: Save verified Xiaomi archive immediately
-        if: steps.base_cache.outputs.cache-hit != 'true'
+      - name: Acquire and verify Xiaomi base
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          XIAOMI_BASE_MIRROR_URL: ${{ secrets.XIAOMI_BASE_MIRROR_URL }}
+        run: python3 tools/veux_download.py base "$RUNNER_TEMP/roms/base.zip"
+      - name: Save verified Xiaomi archive
+        if: github.event_name == 'workflow_dispatch' && steps.base_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/roms/base.zip
           key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
-      - name: Inventory and extract approved partitions
+      - name: Verify and extract approved partitions
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
           tool="$PWD/bin/Linux/x86_64/payload-extract"
           chmod +x "$tool"
-          mkdir -p "$RUNNER_TEMP/reports"
-          python3 tools/veux_preflight.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" > "$RUNNER_TEMP/reports/preflight.json"
           python3 tools/veux_stage.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" --out "$RUNNER_TEMP/veux-stage"
           cp "$RUNNER_TEMP/veux-stage/report.json" "$RUNNER_TEMP/reports/stage.json"
-      - name: Install read-only audit dependencies
+      - name: Inspect VINTF, HALs, init, SELinux and debloat candidates
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y aapt
-      - name: Inspect filesystems, VINTF and debloat candidates
-        shell: bash
-        run: |
-          set -euo pipefail
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
-      - name: Upload diagnostic reports only
-        if: always()
+      - name: Generate device-specific compatibility and storage worklist
+        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        run: |
+          if [[ -f "$RUNNER_TEMP/reports/stage.json" && -f "$RUNNER_TEMP/reports/compatibility.json" ]]; then
+            python3 tools/veux_plan.py "$RUNNER_TEMP/reports/stage.json" "$RUNNER_TEMP/reports/compatibility.json" --out "$RUNNER_TEMP/reports/port-plan.json"
+          else
+            echo "::notice::No complete staging/audit report yet."
+          fi
+      - name: Gate flashable ROM generation
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "reports/port-plan.json"
+          if not p.is_file():
+              sys.exit("Compatibility report missing")
+          report = json.loads(p.read_text())
+          for issue in report["release_blockers"]:
+              print("::warning::" + issue)
+          sys.exit("Flashable ROM generation is not implemented for veux; refusing unsafe output.")
+          PY
+      - name: Upload engineering reports
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: veux-ota-diagnostics
