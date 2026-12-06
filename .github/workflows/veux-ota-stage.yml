@@ -1,12 +1,16 @@
 name: Veux ColorOS - port pipeline
 on:
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Only run unit tests (default runs all available engineering stages)
+        type: boolean
+        default: false
   push:
     branches:
       - COS16/OOS16
     paths:
       - '.github/workflows/veux-ota-stage.yml'
-  # A workflow edit runs only tests; a manual dispatch runs the full pipeline.
 permissions:
   contents: read
 concurrency:
@@ -17,61 +21,75 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
-          ref: veux-cos16
+          ref: fe902261fd45fa4b4eccb19ca3969fd8f075607c
           persist-credentials: false
       - name: Validate porting tools
         run: |
           python3 -m compileall -q tools
           python3 -m unittest discover -s tools -p 'test_veux*.py' -v
+          echo "Tools revision: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare build environment
-        if: github.event_name == 'workflow_dispatch'
+        id: prepare
+        if: github.event_name != 'workflow_dispatch' || !inputs.validate_only
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
           sudo apt-get install -y aria2 aapt
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
-          df -h .
+          df -h "$RUNNER_TEMP"
       - name: Restore ColorOS archive
-        if: github.event_name == 'workflow_dispatch'
+        if: steps.prepare.outcome == 'success'
         id: donor_cache
-        uses: actions/cache/restore@v4
+        continue-on-error: true
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/roms/donor.zip
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
       - name: Acquire and verify ColorOS donor
-        if: github.event_name == 'workflow_dispatch'
+        id: donor
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 105
         env:
+          COLOROS_DONOR_GATE_URL: ${{ secrets.COLOROS_DONOR_GATE_URL }}
           COLOROS_DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
           COLOROS_DONOR_MIRROR_URL: ${{ secrets.COLOROS_DONOR_MIRROR_URL }}
         run: python3 tools/veux_download.py donor "$RUNNER_TEMP/roms/donor.zip"
       - name: Save verified ColorOS archive
-        if: github.event_name == 'workflow_dispatch' && steps.donor_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.donor.outcome == 'success' && steps.donor_cache.outputs.cache-hit != 'true' }}
+        id: donor_save
+        continue-on-error: true
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/roms/donor.zip
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
       - name: Restore Xiaomi archive
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         id: base_cache
-        uses: actions/cache/restore@v4
+        continue-on-error: true
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/roms/base.zip
           key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
       - name: Acquire and verify Xiaomi base
-        if: github.event_name == 'workflow_dispatch'
+        id: base
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 105
         env:
           XIAOMI_BASE_MIRROR_URL: ${{ secrets.XIAOMI_BASE_MIRROR_URL }}
         run: python3 tools/veux_download.py base "$RUNNER_TEMP/roms/base.zip"
       - name: Save verified Xiaomi archive
-        if: github.event_name == 'workflow_dispatch' && steps.base_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.base.outcome == 'success' && steps.base_cache.outputs.cache-hit != 'true' }}
+        id: base_save
+        continue-on-error: true
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/roms/base.zip
           key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
       - name: Verify and extract approved partitions
-        if: github.event_name == 'workflow_dispatch'
+        id: stage
+        if: ${{ !cancelled() && steps.donor.outcome == 'success' && steps.base.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -80,35 +98,64 @@ jobs:
           python3 tools/veux_stage.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" --out "$RUNNER_TEMP/veux-stage"
           cp "$RUNNER_TEMP/veux-stage/report.json" "$RUNNER_TEMP/reports/stage.json"
       - name: Inspect VINTF, HALs, init, SELinux and debloat candidates
-        if: github.event_name == 'workflow_dispatch'
+        id: audit
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
+      - name: Check Android VINTF against Xiaomi vendor and ColorOS system
+        id: vintf
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          chmod +x otatools/bin/checkvintf
+          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$PWD/otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
       - name: Generate device-specific compatibility and storage worklist
-        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        id: plan
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           if [[ -f "$RUNNER_TEMP/reports/stage.json" && -f "$RUNNER_TEMP/reports/compatibility.json" ]]; then
             python3 tools/veux_plan.py "$RUNNER_TEMP/reports/stage.json" "$RUNNER_TEMP/reports/compatibility.json" --out "$RUNNER_TEMP/reports/port-plan.json"
           else
-            echo "::notice::No complete staging/audit report yet."
+            echo '::error::No complete staging/audit report yet.'
+            exit 1
           fi
-      - name: Gate flashable ROM generation
-        if: github.event_name == 'workflow_dispatch'
+      - name: Release readiness (no flashable output until actual port is implemented)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          DONOR_RESULT: ${{ steps.donor.outcome }}
+          BASE_RESULT: ${{ steps.base.outcome }}
+          STAGE_RESULT: ${{ steps.stage.outcome }}
+          AUDIT_RESULT: ${{ steps.audit.outcome }}
+          VINTF_RESULT: ${{ steps.vintf.outcome }}
+          DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
+          BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
+          DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
+          BASE_SAVE_RESULT: ${{ steps.base_save.outcome }}
         run: |
           python3 - <<'PY'
           import json, os, pathlib, sys
-          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "reports/port-plan.json"
-          if not p.is_file():
-              sys.exit("Compatibility report missing")
-          report = json.loads(p.read_text())
-          for issue in report["release_blockers"]:
-              print("::warning::" + issue)
-          sys.exit("Flashable ROM generation is not implemented for veux; refusing unsafe output.")
+          reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
+          rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
+                  ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
+                  ('Static VINTF check', 'VINTF_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
+                  ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('\n## Engineering pipeline — no flashable ROM\n\n| Stage | Result |\n|---|---|\n')
+              for label, key in rows:
+                  f.write(f'| {label} | {os.environ.get(key) or "not run"} |\n')
+              p = reports / 'port-plan.json'
+              if p.is_file():
+                  f.write('\n### Release blockers\n')
+                  for issue in json.loads(p.read_text())['release_blockers']:
+                      f.write(f'- {issue}\n')
+              f.write('\nCache save status alone does not prove retention. No ROM installer was produced.\n')
+          sys.exit('Flashable generation remains blocked: Xiaomi device integration and installer are unfinished.')
           PY
       - name: Upload engineering reports
-        if: always() && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        uses: actions/upload-artifact@v5
         with:
           name: veux-ota-diagnostics
           path: ${{ runner.temp }}/reports/*.json
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 7
