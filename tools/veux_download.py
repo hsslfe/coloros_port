@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from veux_oplus import catalog_gates, is_gate, transfer_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = json.loads((ROOT / "devices/veux/rom_sources.json").read_text())
@@ -16,7 +17,7 @@ BASE_HOSTS = ("cdnorg.d.miui.com", "hugeota.d.miui.com", "bn.d.miui.com",
               "bigota.d.miui.com", "bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com")
 
 def valid(path, role):
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or path.is_symlink() or path.stat().st_size != SOURCES[role]["size_bytes"]:
         return False
     sha = hashlib.sha256()
     md5 = hashlib.md5()
@@ -29,7 +30,7 @@ def valid(path, role):
 def urls(role, env):
     candidates = []
     if role == "donor":
-        candidates.extend(env.get(k, "") for k in ("COLOROS_DONOR_URL", "COLOROS_DONOR_MIRROR_URL"))
+        candidates.extend(env.get(k, "") for k in ("COLOROS_DONOR_MIRROR_URL", "COLOROS_DONOR_GATE_URL", "COLOROS_DONOR_URL"))
     else:
         src = urlsplit(SOURCES["base"]["download_url"])
         candidates.extend("https://" + host + src.path for host in BASE_HOSTS)
@@ -89,15 +90,21 @@ def acquire(role, dest):
     dest.unlink(missing_ok=True)
     partial = dest.with_suffix(".partial")
     candidates = urls(role, os.environ)
-    if not candidates:
-        raise ValueError(f"{role}: no configured download source")
-    for index, url in enumerate(candidates, 1):
+    def sources():
+        yield from candidates
+        if role == "donor":
+            for gate in catalog_gates(SOURCES[role]):
+                if gate not in candidates:
+                    yield gate
+    for index, url in enumerate(sources(), 1):
         partial.unlink(missing_ok=True)
         partial.with_name(partial.name + ".aria2").unlink(missing_ok=True)
-        print(f"{role}: trying source {index}/{len(candidates)}", flush=True)
+        print(f"{role}: trying source {index}", flush=True)
         public_base = role == "base" and urlsplit(url).hostname in BASE_HOSTS and not urlsplit(url).query
         try:
-            ok = transfer(url, partial, public_base)
+            ok = (transfer_gate(url, partial, SOURCES[role]["size_bytes"])
+                  if role == "donor" and is_gate(url)
+                  else transfer(url, partial, public_base))
         except subprocess.TimeoutExpired:
             ok = False
         if ok and valid(partial, role):
@@ -107,7 +114,7 @@ def acquire(role, dest):
         print(f"{role}: source {index} failed transfer or checksum verification", flush=True)
     partial.unlink(missing_ok=True)
     partial.with_name(partial.name + ".aria2").unlink(missing_ok=True)
-    raise ValueError(f"{role}: no source supplied the pinned OTA; refresh the direct URL or mirror")
+    raise ValueError(f"{role}: no source supplied the pinned OTA; configure an official downloadCheck gate or authorized persistent mirror")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
