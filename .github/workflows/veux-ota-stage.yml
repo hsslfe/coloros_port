@@ -1,0 +1,60 @@
+name: Veux ColorOS - OTA staging
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: veux-coloros-staging
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: veux-cos16
+          persist-credentials: false
+      - name: Test staging tools
+        run: python3 -m unittest discover -s tools -p 'test_veux_stage.py'
+      - name: Prepare runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h .
+      - name: Download and validate pinned ROMs
+        env:
+          DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DONOR_URL" ]]; then
+            echo "::error::Set repository secret COLOROS_DONOR_URL to a fresh full donor OTA URL."
+            exit 1
+          fi
+          case "$DONOR_URL" in
+            https://*.allawnfs.com/*|https://*.allawntech.com/*) ;;
+            *) echo "::error::Expected an official HTTPS OPLUS OTA download URL."; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/roms"
+          base_url=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["download_url"])')
+          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 -o "$RUNNER_TEMP/roms/donor.zip" "$DONOR_URL"
+          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 -o "$RUNNER_TEMP/roms/base.zip" "$base_url"
+          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["base"]["reported_md5"]+"  "+sys.argv[1]); print(c["donor"]["reported_md5"]+"  "+sys.argv[2])' "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" | md5sum --check
+      - name: Inventory and extract approved partitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$PWD/bin/Linux/x86_64/payload-extract"
+          chmod +x "$tool"
+          mkdir -p "$RUNNER_TEMP/reports"
+          python3 tools/veux_preflight.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" > "$RUNNER_TEMP/reports/preflight.json"
+          python3 tools/veux_stage.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" --out "$RUNNER_TEMP/veux-stage"
+          cp "$RUNNER_TEMP/veux-stage/report.json" "$RUNNER_TEMP/reports/stage.json"
+      - name: Upload diagnostic reports only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veux-ota-diagnostics
+          path: ${{ runner.temp }}/reports/*.json
+          if-no-files-found: ignore
+          retention-days: 7
