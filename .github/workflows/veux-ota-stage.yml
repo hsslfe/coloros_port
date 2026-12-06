@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 3b396ccc890c8e079fee81a016bd20f41106df83
+          ref: 33412149e6ba317519d2d2b8af415370f2f91a73
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -39,8 +39,32 @@ jobs:
           sudo apt-get install -y aria2 aapt
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
+      - name: Restore checksum-pinned Android host tools
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && vars.VEUX_OTATOOLS_SHA256 != '' }}
+        id: tools_cache
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/hosttools/otatools.zip
+          key: veux-hosttools-v1-${{ vars.VEUX_OTATOOLS_SHA256 }}
+      - name: Verify Android host tool bundle
+        id: hosttools
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          VEUX_OTATOOLS_SHA256: ${{ vars.VEUX_OTATOOLS_SHA256 }}
+          VEUX_OTATOOLS_URL: ${{ secrets.VEUX_OTATOOLS_URL }}
+        run: |
+          python3 tools/veux_hosttools.py "$RUNNER_TEMP/hosttools/otatools.zip" "$RUNNER_TEMP/modern-otatools" "$RUNNER_TEMP/reports/hosttools.json"
+      - name: Save verified Android host tool archive
+        if: ${{ !cancelled() && steps.hosttools.outputs.available == 'true' && steps.tools_cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/hosttools/otatools.zip
+          key: veux-hosttools-v1-${{ vars.VEUX_OTATOOLS_SHA256 }}
       - name: Restore ColorOS archive
-        if: steps.prepare.outcome == 'success'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         id: donor_cache
         continue-on-error: true
         uses: actions/cache/restore@v5
@@ -97,26 +121,19 @@ jobs:
           chmod +x "$tool"
           python3 tools/veux_stage.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" --out "$RUNNER_TEMP/veux-stage"
           cp "$RUNNER_TEMP/veux-stage/report.json" "$RUNNER_TEMP/reports/stage.json"
+      - name: Verify extracted image hashes and actual OTA group sizes
+        id: layout
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          python3 tools/veux_verify_layout.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" "$RUNNER_TEMP/veux-stage" --out "$RUNNER_TEMP/reports/ota-layout.json"
       - name: Inspect VINTF, HALs, init, SELinux and debloat candidates
         id: audit
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
-      - name: Acquire current Android host OTA tools
-        id: hosttools
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
-        timeout-minutes: 25
-        shell: bash
-        run: |
-          if ! bash tools/veux_fetch_otatools.sh "$RUNNER_TEMP/modern-otatools" "$RUNNER_TEMP/reports/hosttools.json"; then
-            if [[ ! -f "$RUNNER_TEMP/reports/hosttools.json" ]]; then
-              printf '%s\n' '{"status":"unavailable","reason":"Host tool acquisition failed; inspect workflow logs"}' > "$RUNNER_TEMP/reports/hosttools.json"
-            fi
-            exit 1
-          fi
       - name: Check Android VINTF with activated APEX modules
         id: vintf
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
         timeout-minutes: 30
         run: |
           sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
@@ -130,6 +147,10 @@ jobs:
             echo '::error::No complete staging/audit report yet.'
             exit 1
           fi
+      - name: Generate evidence-based Xiaomi device integration report
+        id: review
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
+        run: python3 tools/veux_device_review.py "$RUNNER_TEMP/reports"
       - name: Release readiness (no flashable output until actual port is implemented)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
@@ -138,7 +159,9 @@ jobs:
           STAGE_RESULT: ${{ steps.stage.outcome }}
           AUDIT_RESULT: ${{ steps.audit.outcome }}
           VINTF_RESULT: ${{ steps.vintf.outcome }}
-          HOSTTOOLS_RESULT: ${{ steps.hosttools.outcome }}
+          HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
+          LAYOUT_RESULT: ${{ steps.layout.outcome }}
+          REVIEW_RESULT: ${{ steps.review.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
           BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
           DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
@@ -149,7 +172,8 @@ jobs:
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
-                  ('Modern host tools', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
@@ -161,12 +185,23 @@ jobs:
                   f.write('\n### Release blockers\n')
                   for issue in json.loads(p.read_text())['release_blockers']:
                       f.write(f'- {issue}\n')
+              p = reports / 'device-integration.json'
+              if p.is_file():
+                  f.write('\n### Device-specific findings\n')
+                  for issue in json.loads(p.read_text())['findings']:
+                      f.write(f'- {issue}\n')
+              p = reports / 'hosttools.json'
+              if p.is_file():
+                  h = json.loads(p.read_text())
+                  f.write(f"\nHost tool status: {h['status']}\n")
+                  if h.get('reason'):
+                      f.write(h['reason'] + '\n')
               f.write('\nCache save status alone does not prove retention. No ROM installer was produced.\n')
           sys.exit('Flashable generation remains blocked: Xiaomi device integration and installer are unfinished.')
           PY
       - name: Upload engineering reports
         if: ${{ always() && steps.prepare.outcome == 'success' }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: veux-ota-diagnostics
           path: ${{ runner.temp }}/reports/*.json
