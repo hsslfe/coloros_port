@@ -14,7 +14,7 @@ concurrency:
 jobs:
   stage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,12 +26,26 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           df -h .
+      - name: Restore verified ColorOS archive
+        id: donor_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/roms/donor.zip
+          key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
       - name: Download ColorOS donor
         env:
           DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/roms"
+          dest="$RUNNER_TEMP/roms/donor.zip"
+          expected=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["donor"]["reported_md5"])')
+          if [[ -f "$dest" ]] && printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
+            echo "Using verified cached ColorOS ROM"
+            exit 0
+          fi
+          rm -f "$dest"
           if [[ -z "$DONOR_URL" ]]; then
             echo "::error::Set COLOROS_DONOR_URL to a fresh full donor OTA URL."
             exit 1
@@ -52,6 +66,18 @@ jobs:
           wait "$pid" || { echo "::error::ColorOS donor download failed"; exit 1; }
           trap - EXIT
           python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["donor"]["reported_md5"]+"  "+sys.argv[1])' "$dest" | md5sum --check
+      - name: Save verified ColorOS archive immediately
+        if: steps.donor_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/roms/donor.zip
+          key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
+      - name: Restore verified Xiaomi archive
+        id: base_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/roms/base.zip
+          key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
       - name: Download Xiaomi base
         shell: bash
         run: |
@@ -64,11 +90,15 @@ jobs:
             exit 1
           fi
           dest="$RUNNER_TEMP/roms/base.zip"
+          if [[ -f "$dest" ]] && printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
+            echo "Using verified cached Xiaomi ROM"
+            exit 0
+          fi
           hosts=(cdnorg.d.miui.com hugeota.d.miui.com bn.d.miui.com bigota.d.miui.com bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com)
           for host in "${hosts[@]}"; do
             echo "Trying Xiaomi CDN: $host"
             rm -f "$dest"
-            curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 20 --speed-limit 10240 --speed-time 60 --max-time 1800 --retry 1 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "https://$host$path_suffix" &
+            curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 20 --speed-limit 10240 --speed-time 60 --max-time 5400 --retry 1 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "https://$host$path_suffix" &
             pid=$!
             trap 'kill "$pid" 2>/dev/null || true' EXIT
             while kill -0 "$pid" 2>/dev/null; do
@@ -90,6 +120,12 @@ jobs:
           rm -f "$dest"
           echo "::error::All Xiaomi CDN candidates failed download or checksum validation"
           exit 1
+      - name: Save verified Xiaomi archive immediately
+        if: steps.base_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/roms/base.zip
+          key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
       - name: Inventory and extract approved partitions
         shell: bash
         run: |
