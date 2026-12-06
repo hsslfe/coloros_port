@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 6244378adc2ed45bcc6b6ab1526fa9c0a6726299
+          ref: 905aad9cbb5701998dd02d595237325f38ad54c1
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -147,6 +147,14 @@ jobs:
             echo '::error::No complete staging/audit report yet.'
             exit 1
           fi
+      - name: Prepare source-verified Xiaomi EROFS mount patches
+        id: mountpatch
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          unpacker="$PWD/otatools/bin/unpack_bootimg"
+          magiskboot="$PWD/bin/Linux/x86_64/magiskboot"
+          chmod +x "$unpacker" "$magiskboot"
+          sudo python3 tools/veux_mount_patch.py "$RUNNER_TEMP/veux-stage" --out "$RUNNER_TEMP/reports/mount-patches" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot"
       - name: Generate evidence-based Xiaomi device integration report
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
@@ -162,6 +170,7 @@ jobs:
           HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
           LAYOUT_RESULT: ${{ steps.layout.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
+          MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
           BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
           DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
@@ -173,7 +182,7 @@ jobs:
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
@@ -204,6 +213,8 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: veux-ota-diagnostics
-          path: ${{ runner.temp }}/reports/*.json
+          path: |
+            ${{ runner.temp }}/reports/*.json
+            ${{ runner.temp }}/reports/mount-patches/*
           if-no-files-found: warn
           retention-days: 7
