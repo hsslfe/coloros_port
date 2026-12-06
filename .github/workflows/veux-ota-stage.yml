@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 33412149e6ba317519d2d2b8af415370f2f91a73
+          ref: 6244378adc2ed45bcc6b6ab1526fa9c0a6726299
           persist-credentials: false
       - name: Validate porting tools
         run: |
