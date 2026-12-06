@@ -26,9 +26,12 @@ def safe_files(root):
 
 def inspect_tree(root, role, part, aapt=None):
     out = {"vintf": [], "init_partition_references": [], "selinux_files": [],
+           "fstab_entries": [], "apex_packages": [],
            "properties": {}, "apk_candidates": [], "apk_scan_errors": 0, "apk_count": 0}
     for p in safe_files(root):
         rel = p.relative_to(root).as_posix()
+        if p.suffix in (".apex", ".capex"):
+            out["apex_packages"].append({"path": rel, "size": p.stat().st_size})
         if "/selinux/" in "/" + rel:
             out["selinux_files"].append(rel)
         if p.stat().st_size <= LIMIT and "/vintf/" in "/" + rel and p.suffix == ".xml":
@@ -37,17 +40,25 @@ def inspect_tree(root, role, part, aapt=None):
                 hals = []
                 for h in xml.findall("hal"):
                     hals.append({"name": h.findtext("name"), "format": h.get("format"),
+                                 "optional": h.get("optional"), "override": h.get("override"),
                                  "versions": [v.text for v in h.findall("version")],
                                  "fqnames": [v.text for v in h.findall("fqname")],
                                  "interfaces": [{"name": i.findtext("name"),
-                                    "instances": [v.text for v in i.findall("instance")]}
+                                    "instances": [v.text for v in i.findall("instance")],
+                                    "regex_instances": [v.text for v in i.findall("regex-instance")]}
                                     for i in h.findall("interface")]})
-                out["vintf"].append({"path": rel, "type": xml.tag,
+                out["vintf"].append({"path": rel, "type": xml.tag, "schema_version": xml.get("version"),
                     "level": xml.get("level"), "target_level": xml.get("target-level"), "hals": hals})
             except (ET.ParseError, OSError) as e:
                 out["vintf"].append({"path": rel, "parse_error": str(e)})
         if p.stat().st_size <= LIMIT and (p.suffix == ".rc" or p.name.startswith("fstab")):
             for no, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+                if p.name.startswith("fstab") and not line.lstrip().startswith("#"):
+                    fields = line.split()
+                    if len(fields) >= 5:
+                        out["fstab_entries"].append({"path": rel, "line": no,
+                            "source": fields[0], "mount_point": fields[1], "fs_type": fields[2],
+                            "mount_flags": fields[3], "fs_mgr_flags": fields[4]})
                 if re.search(r"(?<![\w])/(?:my_[a-z_]+|mi_ext)(?:/|\b)", line):
                     out["init_partition_references"].append({"path": rel, "line": no, "text": line.strip()[:500]})
         if p.name == "build.prop" and p.stat().st_size <= LIMIT:

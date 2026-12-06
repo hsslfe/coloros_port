@@ -1,7 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from veux_vintf import check_args, first_api_level, root_for, PARTITIONS
+from types import SimpleNamespace
+from veux_vintf import check_args, first_api_level, root_for, apex_args, classify, PARTITIONS
 
 
 class VintfTests(unittest.TestCase):
@@ -29,3 +30,21 @@ class VintfTests(unittest.TestCase):
             self.assertIsNone(first_api_level(p))
             (p / "build.prop").write_text("ro.product.first_api_level=31\n")
             self.assertEqual(first_api_level(p), 31)
+
+    def test_apex_mapping_and_tool_classification(self):
+        roots = {p: Path("/mnt") / p for p in PARTITIONS}
+        args = check_args("/tools/checkvintf", roots, 30, Path("/tmp/apex"))
+        self.assertIn("/apex:/tmp/apex", args)
+        proc = SimpleNamespace(returncode=70, stdout="", stderr="Unrecognized manifest.version 9.0")
+        self.assertEqual(classify(proc), "tool_error")
+        self.assertEqual(classify(SimpleNamespace(returncode=1, stdout="INCOMPATIBLE\n", stderr="")), "incompatible")
+        self.assertEqual(classify(SimpleNamespace(returncode=0, stdout="COMPATIBLE\n", stderr="")), "pass")
+        self.assertEqual(classify(SimpleNamespace(returncode=0, stdout="", stderr="")), "check_error")
+
+    def test_apex_host_uses_all_supported_partitions(self):
+        roots = {p: Path("/mnt") / p for p in PARTITIONS}
+        help_text = "--tool_path --apex_path " + " ".join("--" + p + "_path" for p in PARTITIONS)
+        args = apex_args(Path("/tools/bin/apexd_host"), roots, Path("/tmp/apex"), help_text)
+        self.assertIn("--odm_path", args)
+        self.assertIn("/mnt/vendor", args)
+        self.assertIn("/tools", args)
