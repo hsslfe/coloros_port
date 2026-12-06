@@ -5,7 +5,8 @@
     "version": "OS1.0.9.0.TKCINXM",
     "android": 13,
     "download_url": "https://bigota.d.miui.com/OS1.0.9.0.TKCINXM/miui_VEUXINGlobal_OS1.0.9.0.TKCINXM_51ad1ccfae_13.0.zip",
-    "index_url": "https://mirom.ezbox.idv.tw/en/phone/veux/roms-in-stable/"
+    "index_url": "https://mirom.ezbox.idv.tw/en/phone/veux/roms-in-stable/",
+    "reported_md5": "51ad1ccfae13802776c4052109e1557b"
   },
   "donor": {
     "device": "OPPO K12x",
@@ -17,7 +18,9 @@
     "index_url": "https://findmyrom.com/devices/oppo-op5a1f/firmware/CN/PJT110_16.0.5.1300_CN01_-dfe144ef861f?variant=PJT110",
     "download_url": null,
     "reported_md5": "624544b6059bea90849fbe41e643042d",
-    "specifications_url": "https://www.oppo.com/cn/smartphones/series-k/k12x/specs/"
+    "specifications_url": "https://www.oppo.com/cn/smartphones/series-k/k12x/specs/",
+    "download_page": "https://findmyrom.com/verify/fw_DAwmZmc34ten",
+    "alternative_index": "https://romprovider.com/firmware/oppo/PJT110/"
   },
   "verification": {
     "archives_downloaded": false,

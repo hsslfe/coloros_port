@@ -36,3 +36,13 @@ Passing is only an input inventory result, not a compatibility guarantee.
 The original port engine is deliberately blocked on this branch until the
 above integration is implemented. The AOSP kernel and device tree are not
 changed. Do not use upstream port.sh on Xiaomi inputs.
+
+## Verified-source staging
+Download the pinned base and donor ZIPs from rom_sources.json; the donor requires manual verification on its download page. Run on Linux with upstream payload-extract available:
+
+```sh
+python3 tools/veux_stage.py /path/to/base.zip /path/to/donor.zip --out /path/to/veux-stage --payload-tool /path/to/payload-extract
+python3 -m unittest discover -s tools -p 'test_veux_stage.py'
+```
+
+The stage checks the published MD5 values (identity checks, not cryptographic authenticity), records SHA-256 via preflight, extracts only approved partitions, and estimates expanded image sizes against the device tree budget. No flashable images are built. Payload tool syntax follows the upstream engine and requires real archive testing. Do not use stage output directly for flashing.
