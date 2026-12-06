@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
-from veux_oplus import catalog_gates, is_gate, transfer_gate
+from veux_oplus import archive_gates, catalog_gates, is_gate, transfer_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = json.loads((ROOT / "devices/veux/rom_sources.json").read_text())
@@ -91,11 +91,17 @@ def acquire(role, dest):
     partial = dest.with_suffix(".partial")
     candidates = urls(role, os.environ)
     def sources():
-        yield from candidates
+        seen = set()
+        for url in candidates:
+            if url not in seen:
+                seen.add(url)
+                yield url
         if role == "donor":
-            for gate in catalog_gates(SOURCES[role]):
-                if gate not in candidates:
-                    yield gate
+            for resolver in (archive_gates, catalog_gates):
+                for gate in resolver(SOURCES[role]):
+                    if gate not in seen:
+                        seen.add(gate)
+                        yield gate
     for index, url in enumerate(sources(), 1):
         partial.unlink(missing_ok=True)
         partial.with_name(partial.name + ".aria2").unlink(missing_ok=True)

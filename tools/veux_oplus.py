@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Renew public OPLUS OTA CDN links without storing expiring signed URLs."""
+from html import unescape
 import json
 import re
 import subprocess
@@ -84,6 +85,48 @@ def catalog_gates(pin):
     except (OSError, ValueError, HTTPError, URLError):
         print("donor: public OTA catalog unavailable; use an authorized gate or mirror", flush=True)
         return []
+
+
+
+def page_gates(body, pin):
+    """Find official public OTA gates on a release-specific HTML/Markdown page.
+
+    A link is a candidate, never evidence of identity. The full archive still
+    has to match both pinned digests and the pinned size before use.
+    """
+    body = unescape(body).replace("\\/", "/").replace("\\u0026", "&")
+    if pin["version"] not in body:
+        return []
+    gates = []
+    for match in re.finditer(r'https://[^\s<>"\x27\x60\\)]+', body):
+        gate = match.group(0).rstrip(".,;")
+        if is_gate(gate) and gate not in gates:
+            gates.append(gate)
+        if len(gates) >= 3:
+            break
+    return gates
+
+
+def archive_gates(pin):
+    """Read only the public, exact-release archive page; never bypass verification."""
+    page = pin.get("release_archive_page")
+    if not page or urlsplit(page).scheme != "https" or urlsplit(page).hostname != "yun.daxiaamu.com":
+        return []
+    req = Request(page, headers={"Accept": "text/html, text/plain, application/json",
+                                "User-Agent": "veux-ota-ci/1.0"})
+    try:
+        with urlopen(req, timeout=25) as response:
+            final = urlsplit(response.geturl())
+            if final.scheme != "https" or final.hostname != "yun.daxiaamu.com":
+                return []
+            body = response.read(MAX_CATALOG_BYTES + 1)
+        if len(body) <= MAX_CATALOG_BYTES:
+            gates = page_gates(body.decode("utf-8", errors="replace"), pin)
+            print(f"donor: release archive returned {len(gates)} public OTA candidate(s)", flush=True)
+            return gates
+    except (OSError, ValueError, HTTPError, URLError):
+        print("donor: exact release archive unavailable", flush=True)
+    return []
 
 
 class NoRedirect(HTTPRedirectHandler):

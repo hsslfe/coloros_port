@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from veux_oplus import is_gate, select_catalog_gates, transfer_gate
+from veux_oplus import is_gate, page_gates, select_catalog_gates, transfer_gate
 
 GATE = "https://component-ota-cn.allawntech.com/downloadCheck?x=1"
 DIRECT = "https://gauss-cdn.allawnfs.com/a.zip?Expires=123"
@@ -26,6 +26,12 @@ class RenewableDonorTests(unittest.TestCase):
                "size": 10, "source_url": GATE}
         self.assertEqual(select_catalog_gates([row], PIN), [GATE])
         self.assertEqual(select_catalog_gates([dict(row, version="other")], PIN), [])
+
+    def test_public_release_page(self):
+        html = PIN["version"] + ' <a href="' + GATE + '&amp;mode=1">Official</a>'
+        self.assertEqual(page_gates(html, PIN), [GATE + "&mode=1"])
+        self.assertEqual(page_gates(html.replace(PIN["version"], "different release"), PIN), [])
+        self.assertEqual(page_gates(PIN["version"] + " https://evil.example/downloadCheck", PIN), [])
 
     def test_gate_rejects_untrusted_urls(self):
         self.assertTrue(is_gate(GATE))

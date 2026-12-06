@@ -25,7 +25,8 @@
     "alternative_index": "https://romprovider.com/firmware/oppo/PJT110/",
     "sha256": "ef7e0d1faca3e48f3274652be6016da084e0a08d6254a44808b300ade1f5018f",
     "archive_index": "https://yun.daxiaamu.com/OPPO_Roms/OPPO%20K12x/",
-    "size_bytes": 7413849837
+    "size_bytes": 7413849837,
+    "release_archive_page": "https://yun.daxiaamu.com/OPPO_Roms/OPPO%20K12x/ColorOS%20PJT110_16.0.5.1300%28CN01%29%20F.82/"
   },
   "verification": {
     "archives_downloaded": true,
