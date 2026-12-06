@@ -66,3 +66,15 @@ The pinned donor also has a public exact-release archive listing (`release_archi
 Run 9 verified and cached both ROMs and extracted all selected images. Its bundled checkvintf rejected schema 9.0 (libvintf 7.0) and could not resolve the APEX info list; this was not proof of a HAL mismatch. The workflow now attempts to obtain a newer host tool bundle directly from Android CI using Google's pinned fetch_artifact source; availability is not assumed. It invokes apexd_host on read-only candidate partitions before checkvintf and records actual output, distinguishing tool errors from incompatibility. No manifest schema downgrade, fake HAL or permissive SELinux change is applied. If Android CI does not supply the tools, the compatibility check remains blocked. The audit also records fstab entries, APEX package locations, VINTF schema and optional/regex instance fields. Actual device integration and a flashable installer remain unfinished.
 
 The staging code now parses full OTA payload manifests using the AOSP update_metadata.proto wire fields. It compares every extracted raw image to the payload's declared size and SHA-256, records stock dynamic group membership and capacity, and models donor additions without silently dropping existing Xiaomi logical partitions. This is a group-capacity screen, not physical LP metadata validation or permission to flash.
+
+## Build 10 recovery: reliable host-tool provenance
+
+Build 10 restored and verified both ROM caches, extracted the images, and completed the audit. The Google Android CI artifact requests returned HTTP 403; those requests are no longer part of the automatic pipeline. The repository deliberately does not download or execute unknown third-party host binaries. A current Android 16 `otatools.zip` can be built once on an existing Android 16 source build machine:
+
+```
+./tools/veux_build_hosttools.sh /path/to/android16 "YOUR_VALID_LUNCH_TARGET" /path/to/output
+```
+
+Keep the resulting zip at an authorized HTTPS location. Set repository Actions variable `VEUX_OTATOOLS_SHA256` to the generated digest and secret `VEUX_OTATOOLS_URL` to the authorized HTTPS URL. The workflow verifies the SHA-256 before unpacking or running tools and caches the verified zip independently. If no bundle is configured, the engineering audit still runs and the release stays blocked; a missing tool is not reported as hardware incompatibility. No private cloud account, paid runner, or storage setting is changed automatically.
+
+The new device integration report identifies the actual vendor target FCM, matching donor matrices and referenced donor mount points that are absent from the OTA, rather than treating every newer optional HAL as a missing requirement. The previously proven extraction path is preserved; the new full payload hash/group verification runs independently, so its diagnostics remain available even if the newer parser encounters an unsupported layout. This is not a flashable build.

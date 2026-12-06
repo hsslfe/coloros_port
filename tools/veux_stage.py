@@ -14,7 +14,6 @@ import tempfile
 import zipfile
 
 from veux_preflight import ROOT, PROFILE, inventory, check, digest
-from veux_payload_layout import read_ota, verify_images, candidate_groups
 
 SOURCES = json.loads((ROOT / "devices/veux/rom_sources.json").read_text())
 CHUNK = 8 * 1024 * 1024
@@ -131,19 +130,11 @@ def main():
             raise ValueError("less than 35 GiB free for extraction")
         work = Path(tempfile.mkdtemp(prefix=".veux-stage-", dir=out.parent))
         sizes = {}
-        payload_metadata = {}
         for role, path, info in (("base", args.base, base), ("donor", args.donor, donor)):
-            if info['type'] != 'payload':
-                raise ValueError('Pinned OTA staging requires a payload manifest')
-            payload_metadata[role] = read_ota(path)
             sizes[role] = extract(path, info, select_parts(role, info["partitions"]),
                                   work / role, args.payload_tool)
-            verify_images(work / role, sizes[role], payload_metadata[role])
-        group_screen = candidate_groups(payload_metadata['base'], payload_metadata['donor'], sizes['base'], sizes['donor'])
         report = {"source_md5": hashes, "base": base, "donor": donor,
                   "image_sizes": sizes, "layout_screen": layout(sizes["base"], sizes["donor"]),
-                  "ota_payload_metadata": payload_metadata, "ota_group_screen": group_screen,
-                  "extracted_image_hashes_verified": True,
                   "build_enabled": False, "flashable": False}
         (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         if out.exists():
