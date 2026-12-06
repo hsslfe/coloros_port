@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# Experimental Xiaomi branch: prevent the unadapted OPLUS engine from running.
+printf '%s\n' 'veux-cos16: porting is not enabled. See devices/veux/README.md and run tools/veux_preflight.py first.' >&2
+exit 2
+
 # ColorOS_port project
 
 # For A-only and V/A-B (not tested) Devices

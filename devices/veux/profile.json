@@ -1,0 +1,39 @@
+{
+  "devices": [
+    "veux",
+    "peux"
+  ],
+  "platform": "holi",
+  "soc": "SM6375",
+  "architecture": "arm64",
+  "kernel": {
+    "repository": "https://github.com/hsslfe/Frost_kernel_xiaomi_sm6375",
+    "branch": "17",
+    "defconfig": "veux_defconfig",
+    "boot_header": 3
+  },
+  "super_bytes": 9126805504,
+  "dynamic_group_bytes": 9122611200,
+  "base_logical_partitions": [
+    "odm",
+    "product",
+    "system",
+    "system_ext",
+    "vendor"
+  ],
+  "base_boot_partitions": [
+    "boot",
+    "vendor_boot",
+    "dtbo"
+  ],
+  "donor_required_partitions": [
+    "system",
+    "system_ext",
+    "product",
+    "my_product",
+    "my_manifest"
+  ],
+  "donor_android_sdk": 36,
+  "build_enabled": false,
+  "source": "https://github.com/hsslfe/frost_device_xiaomi_veux/blob/16.2/BoardConfig.mk"
+}

@@ -1,0 +1,38 @@
+# Experimental Xiaomi veux / peux — ColorOS 16
+
+This is an input-validation development branch, **not a working ROM port**.
+It targets SM6375 (holi), A/B dynamic partitions, and boot header v3. The
+hardware profile is based on the linked Frost BoardConfig, not a measurement
+of the stock Xiaomi firmware. Do not modify or flash any partition using this
+branch yet.
+
+## Preflight
+On Ubuntu, obtain full, authorized OTA ZIPs (not incremental packages):
+a device-specific veux/peux base and an Android 16 ColorOS donor. For payload
+OTAs, install or locate the upstream-compatible payload-extract binary.
+Run from the checkout:
+```sh
+python3 tools/veux_preflight.py /path/to/base.zip /path/to/donor.zip --payload-tool /path/to/payload-extract > preflight.json
+```
+Without payload ZIPs, omit --payload-tool. Archives lacking authoritative
+metadata fail closed; fastboot TGZ and sparse super-only ZIPs are not yet
+supported. The report includes SHA-256 hashes, metadata and partition lists.
+Passing is only an input inventory result, not a compatibility guarantee.
+
+## Required engineering before porting
+- Implement a Xiaomi-specific extraction path and remove reliance on a base
+  my_product/my_manifest and the upstream op8t fallback.
+- Compare donor and base VINTF, HALs, linker dependencies, ABI (including
+  32-bit support), fstab, init services and SELinux mapping. Do not use
+  permissive SELinux as a release workaround.
+- Decide how to integrate donor my_* content without exceeding the actual
+  Xiaomi super metadata, group and slot limits; preserve encryption.
+- Retain matching Xiaomi vendor, odm, boot, vendor_boot, dtbo, and firmware.
+  Do not copy OPPO bootloader, modem, trustzone or other firmware.
+- Validate boot and vendor interface, then camera, audio, calls, VoLTE,
+  Wi-Fi/hotspot, Bluetooth, fingerprint, sensors, charging, suspend,
+  graphics, encryption and reboot. Publish only after real device testing.
+
+The original port engine is deliberately blocked on this branch until the
+above integration is implemented. The AOSP kernel and device tree are not
+changed. Do not use upstream port.sh on Xiaomi inputs.
