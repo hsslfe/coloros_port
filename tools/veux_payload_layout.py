@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read bounded Android full OTA payload metadata, not the operation data.
+"""Read bounded Android OTA payload metadata, not the operation data.
 
 Wire fields are from AOSP system/update_engine/update_metadata.proto.
 """
@@ -70,8 +70,11 @@ def name(value):
 
 def parse_manifest(manifest):
     partitions = {}
-    if one(manifest, 12, 0, 0) != 0 or one(manifest, 16, 0, 0):
-        raise ValueError("incremental or partial OTA payload not supported")
+    # Minor version describes operation capabilities, not the independence of
+    # every individual partition. Inspect the actual operations and verify
+    # the resulting raw images against new_partition_info.
+    minor = one(manifest, 12, 0, 0)
+    partial = bool(one(manifest, 16, 0, 0))
     block = one(manifest, 3, 0, 4096)
     if block < 512 or block > 65536 or block & (block - 1):
         raise ValueError("invalid OTA block size")
@@ -86,11 +89,19 @@ def parse_manifest(manifest):
         digest = one(info, 2, 2)
         if size is None or size <= 0 or size % block or digest is None or len(digest) != 32:
             raise ValueError("invalid partition size/hash: " + part)
+        operations = [op for f, w, op in fields(value) if f == 8 and w == 2]
+        types = sorted({one(op, 1, 0, -1) for op in operations})
+        reads_source = any(kind not in (0, 1, 6, 7, 8) for kind in types) or any(
+            any(f in (4, 9) for f, _, _ in fields(op)) for op in operations)
         partitions[part] = {"bytes": size, "sha256": bytes(digest).hex(),
-                            "postinstall": bool(one(value, 2, 0, 0))}
+                            "postinstall": bool(one(value, 2, 0, 0)),
+                            "operation_types": types, "operation_count": len(operations),
+                            "old_partition_info_present": one(value, 6, 2) is not None,
+                            "self_contained_operations": bool(operations) and not reads_source}
     dynamic = one(manifest, 15, 2)
-    if dynamic is None or not partitions:
-        raise ValueError("missing partition or dynamic group metadata")
+    if not partitions:
+        raise ValueError("missing partition updates")
+    dynamic = dynamic if dynamic is not None else b""
     groups = []
     seen = set()
     group_names = set()
@@ -100,22 +111,19 @@ def parse_manifest(manifest):
         group = name(one(value, 1, 2))
         limit = one(value, 2, 0)
         parts = [name(p) for f, w, p in fields(value) if f == 3 and w == 2]
-        if group in group_names or not limit or not parts:
-            raise ValueError("duplicate or invalid dynamic group")
+        if group in group_names:
+            raise ValueError("duplicate dynamic group")
         if len(set(parts)) != len(parts) or seen.intersection(parts):
             raise ValueError("partition belongs to multiple dynamic groups")
-        if any(p not in partitions for p in parts):
-            raise ValueError("dynamic group references unknown partition")
+        unknown = [p for p in parts if p not in partitions]
         seen.update(parts)
         group_names.add(group)
-        used = sum(partitions[p]["bytes"] for p in parts)
-        if used > limit:
-            raise ValueError("OTA dynamic group size exceeds declared limit")
+        used = sum(partitions[p]["bytes"] for p in parts if p in partitions)
         groups.append({"name": group, "limit_bytes": limit, "partitions": parts,
-                       "declared_image_bytes": used})
-    if not groups:
-        raise ValueError("no dynamic groups in payload metadata")
-    return {"block_size": block, "partitions": partitions, "groups": groups,
+                       "declared_image_bytes": used, "unknown_partition_sizes": unknown,
+                       "declared_sizes_fit": None if not limit or unknown else used <= limit})
+    return {"block_size": block, "minor_version": minor, "partial_update": partial,
+            "partitions": partitions, "groups": groups,
             "snapshot_enabled": bool(one(dynamic, 2, 0, 0)),
             "vabc_enabled": bool(one(dynamic, 3, 0, 0)),
             "cow_version": one(dynamic, 5, 0),
@@ -144,6 +152,8 @@ def verify_images(target, sizes, metadata):
         image = target / (part + ".img")
         if not pin or size != pin["bytes"] or image.stat().st_size != size:
             raise ValueError("extracted raw image size differs from OTA: " + part)
+        if not pin.get("self_contained_operations"):
+            raise ValueError("partition operations are not proven self-contained: " + part)
         with image.open("rb") as f:
             actual = hashlib.file_digest(f, "sha256").hexdigest()
         if actual != pin["sha256"]:
@@ -158,6 +168,10 @@ def candidate_groups(base, donor, base_sizes, donor_sizes):
     if any(p not in membership for p in replacement):
         raise ValueError("replacement partition not present in Xiaomi dynamic group")
     groups = []
+    if base.get("partial_update"):
+        raise ValueError("Xiaomi partial OTA cannot establish a complete stock group layout")
+    if any(g.get("unknown_partition_sizes") or not g["limit_bytes"] or not g.get("declared_sizes_fit", True) for g in base["groups"]):
+        raise ValueError("Xiaomi OTA does not establish bounded complete stock group sizes")
     core_groups = {membership[p] for p in replacement}
     target = next(iter(core_groups)) if len(core_groups) == 1 else None
     for group in base["groups"]:

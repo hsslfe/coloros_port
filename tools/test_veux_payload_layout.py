@@ -23,9 +23,9 @@ def b(field, value):
     return enc((field << 3) | 2) + enc(len(value)) + value
 
 
-def make_manifest(limit=16384):
+def make_manifest(limit=16384, operation=0):
     parts = ("system", "system_ext", "product")
-    data = b"".join(b(13, b(1, p.encode()) + b(7, u(1, 4096) + b(2, b"x" * 32)))
+    data = b"".join(b(13, b(1, p.encode()) + b(7, u(1, 4096) + b(2, b"x" * 32)) + b(8, u(1, operation)))
                     for p in parts)
     group = b(1, b"stock") + u(2, limit) + b"".join(b(3, p.encode()) for p in parts)
     return u(3, 4096) + data + b(15, b(1, group) + u(2, 1))
@@ -54,9 +54,21 @@ class PayloadLayoutTests(unittest.TestCase):
             self.assertEqual(read_ota(path)["groups"][0]["name"], "stock")
 
     def test_reject_bad_metadata(self):
+        bad = parse_manifest(make_manifest(4096))
+        self.assertFalse(bad["groups"][0]["declared_sizes_fit"])
         with self.assertRaises(ValueError):
-            parse_manifest(make_manifest(4096))
-        with self.assertRaises(ValueError):
-            parse_manifest(make_manifest() + u(12, 1))
+            candidate_groups(bad, bad, {}, {"system": 4096, "product": 4096, "system_ext": 4096})
         with self.assertRaises(ValueError):
             varint(b"\x80" * 10, 0)
+
+    def test_newer_minor_version_and_partial_metadata(self):
+        p = parse_manifest(make_manifest() + u(12, 9) + u(16, 1))
+        self.assertEqual(p["minor_version"], 9)
+        self.assertTrue(p["partial_update"])
+        self.assertTrue(p["partitions"]["system"]["self_contained_operations"])
+        with self.assertRaises(ValueError):
+            candidate_groups(p, p, {}, {"system": 4096, "system_ext": 4096, "product": 4096})
+
+    def test_source_copy_is_not_independent(self):
+        p = parse_manifest(make_manifest(operation=4) + u(12, 9))
+        self.assertFalse(p["partitions"]["system"]["self_contained_operations"])
