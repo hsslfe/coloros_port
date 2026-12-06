@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 552762d0fee7a597f5bf78ca190c8f2c5dc0743e
+          ref: 3b396ccc890c8e079fee81a016bd20f41106df83
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -102,12 +102,24 @@ jobs:
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
-      - name: Check Android VINTF against Xiaomi vendor and ColorOS system
-        id: vintf
+      - name: Acquire current Android host OTA tools
+        id: hosttools
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        timeout-minutes: 25
+        shell: bash
         run: |
-          chmod +x otatools/bin/checkvintf
-          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$PWD/otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
+          if ! bash tools/veux_fetch_otatools.sh "$RUNNER_TEMP/modern-otatools" "$RUNNER_TEMP/reports/hosttools.json"; then
+            if [[ ! -f "$RUNNER_TEMP/reports/hosttools.json" ]]; then
+              printf '%s\n' '{"status":"unavailable","reason":"Host tool acquisition failed; inspect workflow logs"}' > "$RUNNER_TEMP/reports/hosttools.json"
+            fi
+            exit 1
+          fi
+      - name: Check Android VINTF with activated APEX modules
+        id: vintf
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
       - name: Generate device-specific compatibility and storage worklist
         id: plan
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -126,6 +138,7 @@ jobs:
           STAGE_RESULT: ${{ steps.stage.outcome }}
           AUDIT_RESULT: ${{ steps.audit.outcome }}
           VINTF_RESULT: ${{ steps.vintf.outcome }}
+          HOSTTOOLS_RESULT: ${{ steps.hosttools.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
           BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
           DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
@@ -136,7 +149,7 @@ jobs:
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
-                  ('Static VINTF check', 'VINTF_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('Modern host tools', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
