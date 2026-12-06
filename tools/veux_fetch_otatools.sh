@@ -12,6 +12,11 @@ git -C "$work" checkout --quiet --detach FETCH_HEAD
 (cd "$work" && go build -o "$work/fetch_artifact" .)
 archive="$work/otatools.zip"
 selected=""
+valid_bundle() {
+    unzip -Z1 "$archive" > "$work/entries" &&
+        grep -Fxq bin/checkvintf "$work/entries" &&
+        grep -Fxq bin/apexd_host "$work/entries"
+}
 # Android 16 QPR3 and initial-release build IDs published by Google.
 # Host tool availability for GSI targets is checked at runtime.
 for spec in \
@@ -24,8 +29,7 @@ for spec in \
     echo "Trying Android CI build $bid / $target"
     if timeout 180 "$work/fetch_artifact" -build_id="$bid" -target="$target" \
         -artifact=otatools.zip -output="$archive" && \
-        unzip -Z1 "$archive" | grep -Fxq bin/checkvintf && \
-        unzip -Z1 "$archive" | grep -Fxq bin/apexd_host; then
+        valid_bundle; then
         selected="$spec"
         break
     fi
@@ -36,8 +40,7 @@ if [[ -z "$selected" ]]; then
     rm -f "$archive"
     if timeout 240 "$work/fetch_artifact" -branch=aosp-android-latest-release \
         -target=aosp_cf_arm64_only_phone-userdebug -artifact=otatools.zip \
-        -output="$archive" && unzip -Z1 "$archive" | grep -Fxq bin/checkvintf && \
-        unzip -Z1 "$archive" | grep -Fxq bin/apexd_host; then
+        -output="$archive" && valid_bundle; then
         selected="aosp-android-latest-release:aosp_cf_arm64_only_phone-userdebug"
     fi
 fi
