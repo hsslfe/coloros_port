@@ -13,7 +13,7 @@ import sys
 import tempfile
 import zipfile
 
-from veux_preflight import ROOT, PROFILE, inventory, check
+from veux_preflight import ROOT, PROFILE, inventory, check, digest
 
 SOURCES = json.loads((ROOT / "devices/veux/rom_sources.json").read_text())
 CHUNK = 8 * 1024 * 1024
@@ -51,7 +51,7 @@ def image_size(path):
 
 def select_parts(role, parts):
     if role == "base":
-        allowed = set(PROFILE["base_logical_partitions"] + PROFILE["base_boot_partitions"])
+        allowed = set(PROFILE["base_logical_partitions"] + PROFILE["base_boot_partitions"] + ["mi_ext"])
     else:
         # Donor boot, vendor, odm, modem and firmware are never staged.
         allowed = {"system", "system_ext", "product"}
@@ -92,10 +92,10 @@ def layout(base, donor):
     # may need resizing/repacking, donor my_* integration is unresolved,
     # and stock super metadata must still be checked from the real device.
     core = sum(donor[p] for p in ("system", "system_ext", "product"))
-    hardware = base["vendor"] + base["odm"]
+    hardware = base["vendor"] + base["odm"] + base.get("mi_ext", 0)
     extra = sum(v for k, v in donor.items() if k.startswith("my_"))
     budget = PROFILE["dynamic_group_bytes"]
-    return {"base_vendor_odm_bytes": hardware, "donor_core_bytes": core,
+    return {"base_vendor_odm_bytes": base["vendor"] + base["odm"], "base_mi_ext_bytes": base.get("mi_ext", 0), "base_hardware_and_extension_bytes": hardware, "donor_core_bytes": core,
             "donor_my_partitions_bytes": extra, "core_plus_hardware_bytes": core+hardware,
             "all_candidate_bytes": core+hardware+extra,
             "tree_dynamic_group_limit_bytes": budget,
@@ -120,6 +120,9 @@ def main():
         hashes = {role: verify_source(path, role) for role, path in
                   (("base", args.base), ("donor", args.donor))}
         base, donor = (inventory(p, args.payload_tool) for p in (args.base, args.donor))
+        for role, info in (("base", base), ("donor", donor)):
+            if info["sha256"] != SOURCES[role]["sha256"]:
+                raise ValueError(f"{role}: pinned SHA-256 mismatch")
         issues = check(base, donor)
         if issues:
             raise ValueError("; ".join(issues))

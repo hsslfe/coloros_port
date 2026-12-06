@@ -6,7 +6,8 @@
     "android": 13,
     "download_url": "https://bigota.d.miui.com/OS1.0.9.0.TKCINXM/miui_VEUXINGlobal_OS1.0.9.0.TKCINXM_51ad1ccfae_13.0.zip",
     "index_url": "https://mirom.ezbox.idv.tw/en/phone/veux/roms-in-stable/",
-    "reported_md5": "51ad1ccfae13802776c4052109e1557b"
+    "reported_md5": "51ad1ccfae13802776c4052109e1557b",
+    "sha256": "99329fc950287a9ed90555afc42f56a45278ff9feeed50138027f5e5a2032f6f"
   },
   "donor": {
     "device": "OPPO K12x",
@@ -20,13 +21,15 @@
     "reported_md5": "624544b6059bea90849fbe41e643042d",
     "specifications_url": "https://www.oppo.com/cn/smartphones/series-k/k12x/specs/",
     "download_page": "https://findmyrom.com/verify/fw_DAwmZmc34ten",
-    "alternative_index": "https://romprovider.com/firmware/oppo/PJT110/"
+    "alternative_index": "https://romprovider.com/firmware/oppo/PJT110/",
+    "sha256": "ef7e0d1faca3e48f3274652be6016da084e0a08d6254a44808b300ade1f5018f"
   },
   "verification": {
-    "archives_downloaded": false,
-    "full_ota_verified": false,
+    "archives_downloaded": true,
+    "full_ota_verified": true,
     "compatibility_verified": false,
     "build_enabled": false,
-    "note": "Candidate selection only. Resolve donor OTA URL and verify both archives, partition inventory and vendor compatibility before enabling builds."
+    "successful_run": "https://github.com/hsslfe/coloros_port/actions/runs/47690280027",
+    "note": "Run 3 verified both full OTA packages and extracted selected images; archives were not retained. Compatibility is unverified."
   }
 }

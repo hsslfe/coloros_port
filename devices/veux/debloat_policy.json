@@ -1,0 +1,28 @@
+{
+  "mode": "report_only",
+  "candidate_package_ids": [
+    "com.facebook.katana",
+    "com.facebook.appmanager",
+    "com.facebook.services",
+    "com.facebook.system",
+    "com.instagram.android",
+    "com.zhiliaoapp.musically",
+    "com.ss.android.ugc.aweme",
+    "com.taobao.taobao",
+    "com.jingdong.app.mall",
+    "com.xunmeng.pinduoduo",
+    "com.sankuai.meituan",
+    "com.baidu.searchbox",
+    "com.ss.android.article.news"
+  ],
+  "allowed_scan_partitions": [
+    "product",
+    "my_product",
+    "my_stock",
+    "my_region",
+    "my_heytap",
+    "my_carrier"
+  ],
+  "exclude_priv_app": true,
+  "notes": "Exact manifest package IDs only. Do not delete anything until dependencies, overlays, permissions and filesystem metadata are reviewed. Preserve OPLUS services, launcher, settings, themes, telephony, power management and Google infrastructure."
+}

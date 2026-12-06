@@ -46,3 +46,6 @@ python3 -m unittest discover -s tools -p 'test_veux_stage.py'
 ```
 
 The stage checks the published MD5 values (identity checks, not cryptographic authenticity), records SHA-256 via preflight, extracts only approved partitions, and estimates expanded image sizes against the device tree budget. No flashable images are built. Payload tool syntax follows the upstream engine and requires real archive testing. Do not use stage output directly for flashing.
+
+## Stage 2: read-only compatibility evidence
+Run 3 confirmed both OTA identities; see observed-layout-run3.json. Its preliminary budget excluded Xiaomi mi_ext, now staged separately and counted conservatively. The audit mounts only logical filesystem images read-only on an isolated Linux runner and inventories VINTF, init references, SELinux files, selected properties, and exact manifest APK debloat candidates. No packages are removed and no flashable image is built. Actual hardware validation, fstab integration, VINTF matching and repacking remain prerequisites.

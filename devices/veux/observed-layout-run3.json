@@ -1,0 +1,36 @@
+{
+  "source_run": 47690280027,
+  "artifact": 16005758778,
+  "base_sdk": 33,
+  "donor_sdk": 36,
+  "base_payload_partitions": 27,
+  "donor_payload_partitions": 42,
+  "base_mi_ext_present": true,
+  "base_image_sizes": {
+    "boot": 134217728,
+    "dtbo": 8388608,
+    "odm": 1658880,
+    "product": 4747321344,
+    "system": 1438543872,
+    "system_ext": 759906304,
+    "vendor": 1383407616,
+    "vendor_boot": 100663296
+  },
+  "donor_image_sizes": {
+    "my_bigball": 335872,
+    "my_carrier": 335872,
+    "my_engineering": 335872,
+    "my_heytap": 335872,
+    "my_manifest": 753664,
+    "my_product": 969625600,
+    "my_region": 3321856,
+    "my_stock": 4538630144,
+    "product": 9203712,
+    "system": 989245440,
+    "system_ext": 916791296
+  },
+  "candidate_bytes": 8813981696,
+  "tree_dynamic_group_bytes": 9122611200,
+  "headroom_before_mi_ext_or_repack": 308629504,
+  "flashable": false
+}
