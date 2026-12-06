@@ -52,17 +52,39 @@ jobs:
         run: |
           set -euo pipefail
           base_url=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["download_url"])')
+          expected=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["reported_md5"])')
+          path_suffix="${base_url#https://bigota.d.miui.com}"
+          if [[ "$path_suffix" != /OS1.0.9.0.TKCINXM/miui_VEUXINGlobal_OS1.0.9.0.TKCINXM_51ad1ccfae_13.0.zip ]]; then
+            echo "::error::Unexpected pinned Xiaomi ROM path"
+            exit 1
+          fi
           dest="$RUNNER_TEMP/roms/base.zip"
-          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 30 --retry 2 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "$base_url" &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          while kill -0 "$pid" 2>/dev/null; do
-            if [[ -f "$dest" ]]; then echo "Xiaomi bytes on disk: $(stat -c %s "$dest")"; fi
-            sleep 15
+          hosts=(cdnorg.d.miui.com hugeota.d.miui.com bn.d.miui.com bigota.d.miui.com bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com)
+          for host in "${hosts[@]}"; do
+            echo "Trying Xiaomi CDN: $host"
+            rm -f "$dest"
+            curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 20 --speed-limit 10240 --speed-time 60 --max-time 1800 --retry 1 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "https://$host$path_suffix" &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            while kill -0 "$pid" 2>/dev/null; do
+              if [[ -f "$dest" ]]; then echo "Xiaomi bytes on disk: $(stat -c %s "$dest")"; fi
+              sleep 15
+            done
+            if wait "$pid"; then
+              trap - EXIT
+              if printf '%s  %s\n' "$expected" "$dest" | md5sum --check; then
+                echo "Verified Xiaomi ROM from $host"
+                exit 0
+              fi
+              echo "::warning::Checksum mismatch from $host; trying another mirror"
+            else
+              trap - EXIT
+              echo "::warning::Download failed from $host; trying another mirror"
+            fi
           done
-          wait "$pid" || { echo "::error::Xiaomi base download failed"; exit 1; }
-          trap - EXIT
-          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["base"]["reported_md5"]+"  "+sys.argv[1])' "$dest" | md5sum --check
+          rm -f "$dest"
+          echo "::error::All Xiaomi CDN candidates failed download or checksum validation"
+          exit 1
       - name: Inventory and extract approved partitions
         shell: bash
         run: |
