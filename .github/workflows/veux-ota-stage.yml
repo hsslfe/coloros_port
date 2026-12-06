@@ -21,14 +21,14 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           df -h .
-      - name: Download and validate pinned ROMs
+      - name: Download ColorOS donor
         env:
           DONOR_URL: ${{ secrets.COLOROS_DONOR_URL }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "$DONOR_URL" ]]; then
-            echo "::error::Set repository secret COLOROS_DONOR_URL to a fresh full donor OTA URL."
+            echo "::error::Set COLOROS_DONOR_URL to a fresh full donor OTA URL."
             exit 1
           fi
           case "$DONOR_URL" in
@@ -36,10 +36,33 @@ jobs:
             *) echo "::error::Expected an official HTTPS OPLUS OTA download URL."; exit 1 ;;
           esac
           mkdir -p "$RUNNER_TEMP/roms"
+          dest="$RUNNER_TEMP/roms/donor.zip"
+          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 30 --retry 2 --write-out 'ColorOS HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "$DONOR_URL" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          while kill -0 "$pid" 2>/dev/null; do
+            if [[ -f "$dest" ]]; then echo "ColorOS bytes on disk: $(stat -c %s "$dest")"; fi
+            sleep 15
+          done
+          wait "$pid" || { echo "::error::ColorOS donor download failed"; exit 1; }
+          trap - EXIT
+          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["donor"]["reported_md5"]+"  "+sys.argv[1])' "$dest" | md5sum --check
+      - name: Download Xiaomi base
+        shell: bash
+        run: |
+          set -euo pipefail
           base_url=$(python3 -c 'import json; print(json.load(open("devices/veux/rom_sources.json"))["base"]["download_url"])')
-          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 -o "$RUNNER_TEMP/roms/donor.zip" "$DONOR_URL"
-          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 -o "$RUNNER_TEMP/roms/base.zip" "$base_url"
-          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["base"]["reported_md5"]+"  "+sys.argv[1]); print(c["donor"]["reported_md5"]+"  "+sys.argv[2])' "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" | md5sum --check
+          dest="$RUNNER_TEMP/roms/base.zip"
+          curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --connect-timeout 30 --retry 2 --write-out 'Xiaomi HTTP %{http_code}; received %{size_download} bytes\n' -o "$dest" "$base_url" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          while kill -0 "$pid" 2>/dev/null; do
+            if [[ -f "$dest" ]]; then echo "Xiaomi bytes on disk: $(stat -c %s "$dest")"; fi
+            sleep 15
+          done
+          wait "$pid" || { echo "::error::Xiaomi base download failed"; exit 1; }
+          trap - EXIT
+          python3 -c 'import json,sys; c=json.load(open("devices/veux/rom_sources.json")); print(c["base"]["reported_md5"]+"  "+sys.argv[1])' "$dest" | md5sum --check
       - name: Inventory and extract approved partitions
         shell: bash
         run: |
