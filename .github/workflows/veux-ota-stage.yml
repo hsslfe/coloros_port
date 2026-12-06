@@ -12,7 +12,21 @@ concurrency:
   group: veux-coloros-staging
   cancel-in-progress: false
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: veux-cos16
+          persist-credentials: false
+      - name: Test port engineering tools
+        run: |
+          python3 -m compileall -q tools
+          python3 -m unittest discover -s tools -p 'test_veux*.py' -v
   stage:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -21,7 +35,7 @@ jobs:
           ref: veux-cos16
           persist-credentials: false
       - name: Test staging tools
-        run: python3 -m unittest discover -s tools -p 'test_veux_stage.py'
+        run: python3 -m unittest discover -s tools -p 'test_veux*.py'
       - name: Prepare runner disk
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
@@ -136,6 +150,15 @@ jobs:
           python3 tools/veux_preflight.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" > "$RUNNER_TEMP/reports/preflight.json"
           python3 tools/veux_stage.py "$RUNNER_TEMP/roms/base.zip" "$RUNNER_TEMP/roms/donor.zip" --payload-tool "$tool" --out "$RUNNER_TEMP/veux-stage"
           cp "$RUNNER_TEMP/veux-stage/report.json" "$RUNNER_TEMP/reports/stage.json"
+      - name: Install read-only audit dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y aapt
+      - name: Inspect filesystems, VINTF and debloat candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
       - name: Upload diagnostic reports only
         if: always()
         uses: actions/upload-artifact@v4
