@@ -1,6 +1,11 @@
 name: Veux ColorOS - OTA staging
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - COS16/OOS16
+    paths:
+      - '.github/workflows/veux-ota-stage.yml'
 permissions:
   contents: read
 concurrency:
