@@ -1,0 +1,29 @@
+{
+  "base": {
+    "device": "veux",
+    "region": "IN",
+    "version": "OS1.0.9.0.TKCINXM",
+    "android": 13,
+    "download_url": "https://bigota.d.miui.com/OS1.0.9.0.TKCINXM/miui_VEUXINGlobal_OS1.0.9.0.TKCINXM_51ad1ccfae_13.0.zip",
+    "index_url": "https://mirom.ezbox.idv.tw/en/phone/veux/roms-in-stable/"
+  },
+  "donor": {
+    "device": "OPPO K12x",
+    "model": "PJT110",
+    "soc": "SM6375",
+    "region": "CN",
+    "version": "PJT110_16.0.5.1300(CN01)",
+    "android": 16,
+    "index_url": "https://findmyrom.com/devices/oppo-op5a1f/firmware/CN/PJT110_16.0.5.1300_CN01_-dfe144ef861f?variant=PJT110",
+    "download_url": null,
+    "reported_md5": "624544b6059bea90849fbe41e643042d",
+    "specifications_url": "https://www.oppo.com/cn/smartphones/series-k/k12x/specs/"
+  },
+  "verification": {
+    "archives_downloaded": false,
+    "full_ota_verified": false,
+    "compatibility_verified": false,
+    "build_enabled": false,
+    "note": "Candidate selection only. Resolve donor OTA URL and verify both archives, partition inventory and vendor compatibility before enabling builds."
+  }
+}
