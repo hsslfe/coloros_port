@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from veux_framework_tar import expected_tree, write_tar
 
 PARTS = ('system', 'product')
 OEM = 'compatibility_matrix.veux_oem.xml'
@@ -52,6 +53,8 @@ def inventory(root):
             item.update(sha256=digest(path), bytes=s.st_size, links=s.st_nlink,
                         link_group=links.setdefault((s.st_dev, s.st_ino), name))
         elif stat.S_ISLNK(s.st_mode):
+            if s.st_nlink != 1:
+                raise ValueError('unsupported multiply-linked symlink: ' + name)
             item['target'] = os.readlink(path)
         elif stat.S_ISCHR(s.st_mode) or stat.S_ISBLK(s.st_mode):
             item['rdev'] = s.st_rdev
@@ -71,7 +74,16 @@ def compare(expected, actual):
     for name, entry in expected.items():
         if entry != actual[name]:
             fields = sorted(k for k in set(entry) | set(actual[name]) if entry.get(k) != actual[name].get(k))
-            raise ValueError('filesystem content/metadata mismatch: ' + name + ' (' + ', '.join(fields) + ')')
+            details = []
+            for key in ('mode', 'uid', 'gid', 'mtime_ns', 'bytes', 'links'):
+                if key in fields:
+                    x, y = entry.get(key), actual[name].get(key)
+                    if key == 'mode' and isinstance(x, int) and isinstance(y, int):
+                        x, y = oct(x), oct(y)
+                    details.append(f'{key}: expected={x} actual={y}')
+            if 'xattrs' in fields:
+                details.append('xattr names: expected=' + str(sorted(entry['xattrs'])) + ' actual=' + str(sorted(actual[name]['xattrs'])))
+            raise ValueError('filesystem content/metadata mismatch: ' + name + ' (' + ', '.join(fields) + ')' + ('; ' + '; '.join(details) if details else ''))
 
 
 def read_json(path):
@@ -111,7 +123,7 @@ def group_budget(layout, vendor):
     return budget, other, g['limit_bytes']
 
 
-def apply_matrices(root, stock, part, record, patches):
+def plan_matrices(root, stock, part, record, patches):
     if record['partition'] != part or record['file'] != part + '-' + OEM or record['source'] != 'base/' + part + '/etc/vintf/' + STOCK[part]:
         raise ValueError('unexpected OEM patch plan')
     directory = root / 'etc/vintf'
@@ -142,6 +154,14 @@ def apply_matrices(root, stock, part, record, patches):
     target = directory / OEM
     if target.exists() or target.is_symlink():
         raise ValueError('OEM matrix already exists')
+    return edits, fragment, target, peer, metadata
+
+
+def apply_matrices(root, stock, part, record, patches):
+    # Retained for unit-testing the verified matrix plan and old writable-tree path.
+    edits, fragment, target, peer, metadata = plan_matrices(root, stock, part, record, patches)
+    directory = target.parent
+    pstat = peer.stat()
     parent_stat = directory.stat()
     # Restore metadata after writes, and compare the full expected tree later.
     for name, (path, data) in edits.items():
@@ -200,30 +220,33 @@ def rebuild(stage, reports, candidates):
                 original = stack.enter_context(mount_image(source))
                 stock = root_for(stack.enter_context(mount_image(base)), part)
                 before = inventory(original)
-                logical = sum(x.get('bytes', 0) for x in before.values())
-                if shutil.disk_usage(candidates).free < logical + budget + 1024**3:
+                # Direct tar import preserves source inode metadata that an ext4
+                # staging tree cannot represent (e.g. non-0777 symlink modes).
+                logical = sum(x.get('bytes', 0) for name, x in before.items()
+                              if x.get('link_group') == name)
+                overhead = sum(8192 + sum(len(v) for v in x['xattrs'].values())
+                               for x in before.values())
+                if shutil.disk_usage(candidates).free < logical + overhead + budget + 1024**3:
                     raise ValueError('insufficient scratch space for ' + part)
-                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=part + '-tree-', dir=candidates)))
-                command(['rsync', '-aHAX', '--numeric-ids', '--one-file-system', str(original) + '/', str(tmp) + '/'])
-                compare(before, inventory(tmp))
-                root = root_for(tmp, part)
-                prefix = root.relative_to(tmp)
-                edits = apply_matrices(root, stock, part, records[part], reports / 'oem-matrix-patches')
-                expected = dict(before)
-                patched = inventory(tmp)
-                for name, sha in edits.items():
-                    rel = (prefix / 'etc/vintf' / name).as_posix()
-                    if patched[rel]['sha256'] != sha:
-                        raise ValueError('patched XML hash mismatch: ' + rel)
-                    if name != OEM:
-                        old = dict(expected[rel])
-                        old.update(sha256=sha, bytes=patched[rel]['bytes'])
-                        expected[rel] = old
-                    else:
-                        expected[rel] = patched[rel]
-                compare(expected, patched)
-                # Conservative LZ4-family candidate. Kernel feature support is a separate gate.
-                command(['mkfs.erofs', '-zlz4hc,12', '-C', '65536', '--preserve-mtime', output, tmp])
+                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=part + '-tar-', dir=candidates)))
+                root = root_for(original, part)
+                if 'adb_keys' in before:
+                    print(part + ' adb_keys source mode: ' + oct(before['adb_keys']['mode']), flush=True)
+                planned, fragment, target, peer, _ = plan_matrices(
+                    root, stock, part, records[part], reports / 'oem-matrix-patches')
+                data_edits = {}
+                for path, data in planned.values():
+                    rel = path.relative_to(original).as_posix()
+                    data_edits[rel] = (data, rel)
+                data_edits[target.relative_to(original).as_posix()] = (
+                    fragment, peer.relative_to(original).as_posix())
+                expected = expected_tree(before, data_edits)
+                edits = {Path(name).name: expected[name]['sha256'] for name in data_edits}
+                archive = tmp / 'source.tar'
+                write_tar(archive, original, expected, data_edits)
+                print(part + ' tar archive prepared; building EROFS', flush=True)
+                command(['mkfs.erofs', '-zlz4hc,12', '-C', '65536',
+                         '--preserve-mtime', '--tar=f', output, archive])
                 size = output.stat().st_size
                 if size % 4096 or size + sum(x['bytes'] for x in result.values()) > budget:
                     raise ValueError('rebuilt framework exceeds verified logical group budget')
@@ -232,7 +255,7 @@ def rebuild(stage, reports, candidates):
                     compare(expected, inventory(mounted))
                 result[part] = {'bytes': size, 'sha256': digest(output), 'verified_paths': len(expected),
                                 'original_sha256': pins['donor']['partitions'][part]['sha256'],
-                                'edited_matrix_hashes': edits, 'metadata_verified': True,
+                                'edited_matrix_hashes': edits, 'metadata_verified': True, 'rebuild_method': 'direct_pax_tar',
                                 'filesystem': command(['dump.erofs', '-s', output])[-4000:]}
             verified_image(source, pins['donor']['partitions'][part])
             verified_image(base, pins['base']['partitions'][part])
