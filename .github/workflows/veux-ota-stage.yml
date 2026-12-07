@@ -36,16 +36,41 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
-          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils
+          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils build-essential autoconf automake libtool pkg-config liblz4-dev uuid-dev libselinux1-dev
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
+      # Ubuntu Noble's erofs-utils 1.7.1 lost PAX timestamp nanoseconds in
+      # run 20. Build a pinned upstream release with the corrected setter.
+      - name: Build pinned upstream EROFS utilities 1.8.5
+        id: erofs_tools
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          (
+            git init "$RUNNER_TEMP/erofs-src"
+            git -C "$RUNNER_TEMP/erofs-src" remote add origin https://github.com/erofs/erofs-utils.git
+            git -C "$RUNNER_TEMP/erofs-src" fetch --depth=1 origin refs/tags/v1.8.5
+            git -C "$RUNNER_TEMP/erofs-src" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/erofs-src" rev-parse HEAD)" = "7bc147fafd53a2a9ff7c22399491079e5bfffafc"
+            cd "$RUNNER_TEMP/erofs-src"
+            sh autogen.sh
+            ./configure --prefix="$RUNNER_TEMP/erofs-tools" --disable-fuse --disable-shared --enable-static
+            make -j"$(nproc)"
+            make install
+            for tool in mkfs.erofs fsck.erofs dump.erofs; do
+              test -x "$RUNNER_TEMP/erofs-tools/bin/$tool"
+              sha256sum "$RUNNER_TEMP/erofs-tools/bin/$tool"
+            done
+            "$RUNNER_TEMP/erofs-tools/bin/mkfs.erofs" -V
+          ) 2>&1 | tee "$RUNNER_TEMP/reports/erofs-tools.log"
       - name: Verify EROFS tar reconstruction on real filesystem
         id: erofs_preflight
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.erofs_tools.outcome == 'success' }}
         timeout-minutes: 5
         run: |
           set -o pipefail
-          sudo python3 tools/veux_framework_tar_preflight.py 2>&1 | tee "$RUNNER_TEMP/reports/erofs-preflight.log"
+          sudo env "PATH=$RUNNER_TEMP/erofs-tools/bin:/usr/sbin:/usr/bin:/sbin:/bin" python3 tools/veux_framework_tar_preflight.py 2>&1 | tee "$RUNNER_TEMP/reports/erofs-preflight.log"
       - name: Restore checksum-pinned Android host tools
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         id: tools_cache
@@ -175,7 +200,7 @@ jobs:
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.vendor_rebuild.outcome == 'success' && steps.vintf_oem.outcome == 'success' }}
         timeout-minutes: 100
         run: |
-          sudo python3 tools/veux_rebuild_framework.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates"
+          sudo env "PATH=$RUNNER_TEMP/erofs-tools/bin:/usr/sbin:/usr/bin:/sbin:/bin" python3 tools/veux_rebuild_framework.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates"
       - name: Check actual reconstructed images with activated APEX modules
         id: vintf
         if: ${{ !cancelled() && steps.framework_rebuild.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
@@ -200,6 +225,7 @@ jobs:
           VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
           FRAMEWORK_REBUILD_RESULT: ${{ steps.framework_rebuild.outcome }}
           EROFS_PREFLIGHT_RESULT: ${{ steps.erofs_preflight.outcome }}
+          EROFS_TOOLS_RESULT: ${{ steps.erofs_tools.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
@@ -210,7 +236,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, sys
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
-          rows = [('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
+          rows = [('Pinned EROFS source build', 'EROFS_TOOLS_RESULT'), ('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
                   ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
@@ -247,6 +273,7 @@ jobs:
           path: |
             ${{ runner.temp }}/reports/*.json
             ${{ runner.temp }}/reports/erofs-preflight.log
+            ${{ runner.temp }}/reports/erofs-tools.log
             ${{ runner.temp }}/reports/mount-patches/*
             ${{ runner.temp }}/reports/oem-matrix-patches/*
           if-no-files-found: warn
