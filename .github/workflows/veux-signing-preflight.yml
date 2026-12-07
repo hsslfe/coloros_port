@@ -1,0 +1,56 @@
+name: Check veux engineering signing and fastboot packaging tools
+on:
+  workflow_dispatch:
+  push:
+    branches: [COS16/OOS16]
+    paths: ['.github/workflows/veux-signing-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0296db5860d67675eb0ee5b3a4b5c2480a043943
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/hosttools/otatools.zip
+          key: veux-hosttools-v1-dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
+      - name: Exercise signing, FEC, A/B allocation and ZIP readback on temporary fixtures
+        env:
+          VEUX_OTATOOLS_URL: https://github.com/hsslfe/coloros_port/releases/download/android16-hosttools/otatools.zip
+          VEUX_OTATOOLS_SHA256: dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
+        run: |
+          set -euo pipefail
+          python3 tools/veux_hosttools.py "$RUNNER_TEMP/hosttools/otatools.zip" "$RUNNER_TEMP/host" "$RUNNER_TEMP/host.json"
+          sudo env "PATH=$RUNNER_TEMP/host/bin:$PWD/otatools/bin:/usr/sbin:/usr/bin:/sbin:/bin" "PYTHONPATH=$PWD/tools" python3 - <<'PY'
+          import os, pathlib, shutil, tempfile
+          from veux_fastboot_test import CORE, LOGICAL, run, sign, archive
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              sources = {}
+              (root / 'src').mkdir()
+              (root / 'output').mkdir()
+              os.chdir(root / 'output')
+              for name in (*LOGICAL, 'boot', 'dtbo', 'vendor_boot'):
+                  image = root / 'src' / (name + '.img')
+                  sources[name] = image
+                  if name in LOGICAL:
+                      run('/usr/sbin/mke2fs', '-q', '-t', 'ext4', '-b', '4096', '-F', image, '4096')
+                      if name not in (*CORE, 'vendor'):
+                          run('avbtool', 'add_hashtree_footer', '--hash_algorithm', 'sha256',
+                              '--image', image, '--partition_name', name)
+                  else:
+                      image.write_bytes(os.urandom(8192))
+                      if name != 'vendor_boot':
+                          run('avbtool', 'add_hash_footer', '--hash_algorithm', 'sha256',
+                              '--image', image, '--partition_name', name, '--partition_size', 262144)
+              key = root / 'key.pem'
+              run('openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', key)
+              sign(sources, key)
+              archive('fixture.zip')
+              print('Synthetic signing and ZIP readback passed')
+          PY
