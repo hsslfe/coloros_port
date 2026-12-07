@@ -229,6 +229,11 @@ def main():
         source = a.stage / 'base/vendor_boot.img'
         verified_image(source, layout['ota_payload_metadata']['base']['partitions']['vendor_boot'])
         data = source.read_bytes()
+        from veux_dtb_mounts import check_images
+        from veux_mount_patch import EROFS_PARTITIONS
+        dtbo = a.stage / 'base/dtbo.img'
+        verified_image(dtbo, layout['ota_payload_metadata']['base']['partitions']['dtbo'])
+        dt_report = check_images({'vendor_boot': parse(data)['dtb'], 'dtbo': dtbo.read_bytes()}, EROFS_PARTITIONS)
         # Locate exact stock files, then reproduce the previously validated patch.
         from veux_mount_patch import parse_newc
         originals = {}
@@ -248,6 +253,7 @@ def main():
                 raise ValueError('mount patch provenance mismatch: ' + name)
             edits[name] = (old.encode(), new.encode())
         image, result = rebuild(data, edits)
+        result['dt_mounts'] = dt_report
         verified_image(source, layout['ota_payload_metadata']['base']['partitions']['vendor_boot'])
         with output.open('xb') as f:
             f.write(image)

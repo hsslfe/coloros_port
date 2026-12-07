@@ -13,7 +13,7 @@ from veux_vintf import mount_image
 from veux_oplus_mounts import apply_rows
 
 CORE = {"system", "system_ext", "product"}
-KEEP = {"vendor", "odm", "mi_ext"}
+EROFS_PARTITIONS = CORE | {"vendor"}
 REQUIRED_FLAGS = {"wait", "slotselect", "logical", "first_stage_mount"}
 
 
@@ -28,7 +28,7 @@ def rewrite(text, oplus_plan=None):
             output.append(line)
             continue
         src, mount, fs, flags, mgr = cols[:5]
-        if src in CORE and mount == "/" + src:
+        if src in EROFS_PARTITIONS and mount == "/" + src:
             if src in changed or fs != "ext4" or flags != "ro,barrier=1,discard":
                 raise ValueError("unexpected or duplicate core fstab row: " + src)
             mgr_flags = set(mgr.split(","))
@@ -50,8 +50,8 @@ def rewrite(text, oplus_plan=None):
             line = "# veux-port: " + line
             removed_overlays += 1
         output.append(line)
-    if changed != CORE:
-        raise ValueError("missing expected stock core mounts: " + ",".join(sorted(CORE - changed)))
+    if changed != EROFS_PARTITIONS:
+        raise ValueError("missing expected stock core mounts: " + ",".join(sorted(EROFS_PARTITIONS - changed)))
     updated = apply_rows("".join(output), oplus_plan)
     return updated, {"oplus_mounts": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan and oplus_plan.get("mode") != "system_root_embed" else [],
                      "embedded_oplus_partitions": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan and oplus_plan.get("mode") == "system_root_embed" else [],

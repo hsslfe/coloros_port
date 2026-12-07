@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Rebuild an offline EXT4 vendor candidate; never flash or sign it."""
+"""Rebuild Xiaomi vendor for the stock kernel while preserving its hardware files."""
 import argparse
-from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -10,7 +9,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from veux_vendor_space import ext4_info, prepare_writable, vendor_limit
+from veux_vendor_space import vendor_limit
 
 
 NAMES = ('fstab.default', 'fstab.emmc')
@@ -58,17 +57,6 @@ def apply(root, patches, records):
     return result
 
 
-@contextmanager
-def mount_ext4(image, writable):
-    with tempfile.TemporaryDirectory(prefix='veux-rebuild-') as tmp:
-        opts = 'loop,nodev,nosuid,noexec,noatime,' + ('rw' if writable else 'ro,noload')
-        command(['mount', '-t', 'ext4', '-o', opts, image, tmp])
-        try:
-            yield Path(tmp)
-        finally:
-            command(['umount', tmp])
-
-
 def rebuild(stage, reports, output):
     layout = json.loads((reports / 'ota-layout.json').read_text())
     patches = reports / 'mount-patches'
@@ -92,38 +80,40 @@ def rebuild(stage, reports, output):
     limit, initial_headroom = vendor_limit(layout, pin['bytes'])
     if shutil.disk_usage(output.parent).free < limit + 2 * 1024**3:
         raise ValueError('insufficient space for independent candidate')
-    shutil.copyfile(source, output)
+    from veux_framework_tar import write_tar, expected_tree
+    from veux_rebuild_framework import compare, inventory
+    from veux_vintf import mount_image
     try:
-        candidate_bytes = prepare_writable(output, pin['bytes'], limit, command)
-        with mount_ext4(output, True) as root:
-            metadata = apply(root, patches, records)
-        command(['e2fsck', '-f', '-n', output])
-        # Editing stock shared blocks requires temporary free space. Reclaim that
-        # space in the private copy before allocating its AVB hashtree and FEC.
-        command(['resize2fs', '-M', output])
-        block, count, _ = ext4_info(command(['dumpe2fs', '-h', output]))
-        candidate_bytes = block * count
-        if candidate_bytes > limit or output.stat().st_size < candidate_bytes or candidate_bytes % 4096:
-            raise ValueError('invalid minimized vendor geometry')
-        with output.open('r+b') as f:
-            f.truncate(candidate_bytes)
-        command(['e2fsck', '-f', '-n', output])
-        with mount_ext4(output, False) as root:
+        with mount_image(source) as root, tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+            original = inventory(root)
+            edits = {}
             for name in NAMES:
-                p = root / 'etc' / name
-                if file_metadata(p) != metadata[name] or digest(p) != records['vendor-' + name]['candidate_sha256']:
-                    raise ValueError('remount verification failed: ' + name)
-        if (output.stat().st_size != candidate_bytes or candidate_bytes > limit
-                or digest(source) != pin['sha256']):
-            raise ValueError('candidate size or original stock integrity changed')
+                rel = 'etc/' + name
+                data = (patches / ('vendor-' + name + '.candidate')).read_bytes()
+                rec = records['vendor-' + name]
+                if original[rel]['sha256'] != rec['source_sha256'] or hashlib.sha256(data).hexdigest() != rec['candidate_sha256']:
+                    raise ValueError('fstab patch does not match verified input: ' + name)
+                edits[rel] = (data, rel)
+            expected = expected_tree(original, edits)
+            archive = Path(tmp) / 'vendor.tar'
+            write_tar(archive, root, expected, edits)
+            command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096', '-E', 'legacy-compress,^xattr-name-filter',
+                     '--preserve-mtime', '--tar=f', output, archive])
+        candidate_bytes = output.stat().st_size
+        if candidate_bytes % 4096 or candidate_bytes > limit:
+            raise ValueError('Reconstructed vendor exceeds its logical partition budget')
+        command(['fsck.erofs', output])
+        with mount_image(output) as root:
+            compare(expected, inventory(root))
+        if digest(source) != pin['sha256']:
+            raise ValueError('Original Xiaomi vendor changed')
         return {'status': 'verified_filesystem_candidate', 'flashable': False,
-                'bytes': output.stat().st_size, 'sha256': digest(output),
-                'original_sha256': pin['sha256'], 'verified_files': list(NAMES),
-                'original_bytes': pin['bytes'], 'logical_vendor_limit_bytes': limit,
+                'filesystem': 'erofs', 'verified_paths': len(expected),
+                'bytes': candidate_bytes, 'sha256': digest(output), 'verified_files': list(NAMES),
+                'original_sha256': pin['sha256'], 'original_bytes': pin['bytes'],
+                'logical_vendor_limit_bytes': limit,
                 'logical_group_remaining_bytes': initial_headroom - (candidate_bytes - pin['bytes']),
-                'physical_super_geometry_verified': False,
-                'avb_verified': False, 'vendor_boot_rebuilt': False,
-                'note': 'EXT4 checked and patched files verified after remount; original AVB metadata is no longer valid. Not for flashing.'}
+                'avb_verified': False, 'note': 'Stock vendor contents checked by read-only remount; mount-table edits verified.'}
     except Exception:
         output.unlink(missing_ok=True)
         raise

@@ -2,6 +2,7 @@ import unittest
 from veux_mount_patch import rewrite, parse_newc
 
 CORE_ROWS = "".join(p + " /" + p + " ext4 ro,barrier=1,discard wait,slotselect,avb=vbmeta_system,logical,first_stage_mount\n" for p in ("system", "system_ext", "product"))
+CORE_ROWS += "vendor /vendor ext4 ro,barrier=1,discard wait,slotselect,avb,logical,first_stage_mount\n"
 DATA = "/dev/block/by-name/userdata /data f2fs noatime,inlinecrypt wait,fileencryption=aes-256-xts,metadata_encryption=aes-256-xts\n"
 OVERLAY = "overlay /system/framework overlay ro,lowerdir=/product/pangu/system/framework/:/system/framework check,nofail\n"
 
@@ -19,7 +20,7 @@ def cpio(name, contents, mode=0o100644):
 class MountPatchTests(unittest.TestCase):
     def test_preserves_avb_and_encryption(self):
         output, info = rewrite(CORE_ROWS + DATA + OVERLAY)
-        self.assertEqual(output.count("erofs ro "), 3)
+        self.assertEqual(output.count("erofs ro "), 4)
         self.assertEqual(output.count("avb=vbmeta_system"), 3)
         self.assertIn(DATA, output)
         self.assertIn("# veux-port: " + OVERLAY, output)
