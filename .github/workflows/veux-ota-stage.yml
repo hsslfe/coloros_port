@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 11deed0f54700f065738560290659f1ce93c7ffd
+          ref: 10d1fd34be4dc5a8b954cf61703ab9247062786e
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -36,11 +36,18 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
-          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils rsync
+          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
-      - name: Restore checksum-pinned Android host tools
+      - name: Verify EROFS tar reconstruction on real filesystem
+        id: erofs_preflight
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          sudo python3 tools/veux_framework_tar_preflight.py 2>&1 | tee "$RUNNER_TEMP/reports/erofs-preflight.log"
+      - name: Restore checksum-pinned Android host tools
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         id: tools_cache
         continue-on-error: true
         uses: actions/cache/restore@v5
@@ -49,7 +56,7 @@ jobs:
           key: veux-hosttools-v1-dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
       - name: Verify Android host tool bundle
         id: hosttools
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         timeout-minutes: 15
         env:
           VEUX_OTATOOLS_SHA256: dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
@@ -64,7 +71,7 @@ jobs:
           path: ${{ runner.temp }}/hosttools/otatools.zip
           key: veux-hosttools-v1-dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
       - name: Restore ColorOS archive
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         id: donor_cache
         continue-on-error: true
         uses: actions/cache/restore@v5
@@ -73,7 +80,7 @@ jobs:
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
       - name: Acquire and verify ColorOS donor
         id: donor
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         timeout-minutes: 105
         env:
           COLOROS_DONOR_GATE_URL: ${{ secrets.COLOROS_DONOR_GATE_URL }}
@@ -89,7 +96,7 @@ jobs:
           path: ${{ runner.temp }}/roms/donor.zip
           key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
       - name: Restore Xiaomi archive
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         id: base_cache
         continue-on-error: true
         uses: actions/cache/restore@v5
@@ -98,7 +105,7 @@ jobs:
           key: veux-ota-base-v1-51ad1ccfae13802776c4052109e1557b
       - name: Acquire and verify Xiaomi base
         id: base
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.erofs_preflight.outcome == 'success' }}
         timeout-minutes: 105
         env:
           XIAOMI_BASE_MIRROR_URL: ${{ secrets.XIAOMI_BASE_MIRROR_URL }}
@@ -192,6 +199,7 @@ jobs:
           LAYOUT_RESULT: ${{ steps.layout.outcome }}
           VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
           FRAMEWORK_REBUILD_RESULT: ${{ steps.framework_rebuild.outcome }}
+          EROFS_PREFLIGHT_RESULT: ${{ steps.erofs_preflight.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
@@ -202,7 +210,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, sys
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
-          rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
+          rows = [('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
                   ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
@@ -238,6 +246,7 @@ jobs:
           name: veux-ota-diagnostics
           path: |
             ${{ runner.temp }}/reports/*.json
+            ${{ runner.temp }}/reports/erofs-preflight.log
             ${{ runner.temp }}/reports/mount-patches/*
             ${{ runner.temp }}/reports/oem-matrix-patches/*
           if-no-files-found: warn
