@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 9f0d41d83c636a0eb4f64c0accf3dabe8c4edb01
+          ref: d294d6ff8a3c32bbb3040752f91ab7e52fa4d6df
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -133,13 +133,13 @@ jobs:
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
       - name: Check Android VINTF with activated APEX modules
         id: vintf
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
         timeout-minutes: 30
         run: |
           sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
-      - name: Validate Xiaomi OEM matrix patch candidate with real VINTF
+      - name: Validate Xiaomi OEM and legacy HAL matrix candidate with real VINTF
         id: vintf_oem
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
         timeout-minutes: 30
         run: |
           sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf-oem-candidate.json" --matrix-out "$RUNNER_TEMP/reports/oem-matrix-patches"
