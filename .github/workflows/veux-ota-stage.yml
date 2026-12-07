@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 7c7d36950f7ffb631d414c617d4680ad309d91bc
+          ref: 08d63d6d6519e4491eee006add7a29d76c72d129
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -181,14 +181,25 @@ jobs:
             echo '::error::No complete staging/audit report yet.'
             exit 1
           fi
-      - name: Prepare source-verified Xiaomi EROFS mount patches
+      - name: Inspect verified OPlus hardware reference images and integrate my partitions
+        id: oplus_mounts
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          tool="$PWD/bin/Linux/x86_64/payload-extract"
+          unpacker="$PWD/otatools/bin/unpack_bootimg"
+          magiskboot="$PWD/bin/Linux/x86_64/magiskboot"
+          chmod +x "$tool" "$unpacker" "$magiskboot"
+          sudo python3 tools/veux_oplus_mounts.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/roms/donor.zip" "$RUNNER_TEMP/reports" --payload-tool "$tool" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot"
+      - name: Prepare source-verified Xiaomi EROFS and OPlus mount patches
         id: mountpatch
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.oplus_mounts.outcome == 'success' }}
         run: |
           unpacker="$PWD/otatools/bin/unpack_bootimg"
           magiskboot="$PWD/bin/Linux/x86_64/magiskboot"
           chmod +x "$unpacker" "$magiskboot"
-          sudo python3 tools/veux_mount_patch.py "$RUNNER_TEMP/veux-stage" --out "$RUNNER_TEMP/reports/mount-patches" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot"
+          sudo python3 tools/veux_mount_patch.py "$RUNNER_TEMP/veux-stage" --out "$RUNNER_TEMP/reports/mount-patches" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot" --oplus-plan "$RUNNER_TEMP/reports/oplus-mount-plan.json"
       - name: Reconstruct and verify Xiaomi vendor filesystem candidate
         id: vendor_rebuild
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.mountpatch.outcome == 'success' }}
@@ -217,7 +228,7 @@ jobs:
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
         run: python3 tools/veux_device_review.py "$RUNNER_TEMP/reports"
-      - name: Release readiness (no flashable output until actual port is implemented)
+      - name: Fastboot release readiness (super geometry, integration and AVB required)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
           DONOR_RESULT: ${{ steps.donor.outcome }}
@@ -235,6 +246,7 @@ jobs:
           EROFS_TOOLS_RESULT: ${{ steps.erofs_tools.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
+          OPLUS_MOUNTS_RESULT: ${{ steps.oplus_mounts.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
           BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
           DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
@@ -246,7 +258,7 @@ jobs:
           rows = [('Pinned EROFS source build', 'EROFS_TOOLS_RESULT'), ('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('Vendor boot reconstruction', 'VENDOR_BOOT_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('OPlus first-stage mount integration', 'OPLUS_MOUNTS_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('Vendor boot reconstruction', 'VENDOR_BOOT_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
@@ -270,7 +282,7 @@ jobs:
                   if h.get('reason'):
                       f.write(h['reason'] + '\n')
               f.write('\nCache save status alone does not prove retention. No ROM installer was produced.\n')
-          sys.exit('Flashable generation remains blocked: Xiaomi device integration and installer are unfinished.')
+          sys.exit('Fastboot package remains blocked: full OPlus integration, physical super geometry, AVB and fastboot packaging are not yet verified.')
           PY
       - name: Upload engineering reports
         if: ${{ always() && steps.prepare.outcome == 'success' }}
