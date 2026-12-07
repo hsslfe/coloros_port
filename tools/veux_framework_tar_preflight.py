@@ -27,7 +27,7 @@ def main():
                     'link': meta(stat.S_IFLNK | 0o644, target='a')}
         archive, output = root / 'source.tar', root / 'test.img'
         write_tar(archive, src, expected, {})
-        command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096', '-E', 'legacy-compress,^xattr-name-filter', '--preserve-mtime', '--tar=f', output, archive])
+        command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096', '-E', '^xattr-name-filter', '--preserve-mtime', '--tar=f', output, archive])
         command(['fsck.erofs', output])
         with mount_image(output) as mounted:
             compare(expected, inventory(mounted))

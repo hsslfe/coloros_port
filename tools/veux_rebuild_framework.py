@@ -49,6 +49,14 @@ def attrs(path):
 def inventory(root):
     result, links = {}, {}
     def visit(path, name):
+        try:
+            inspect_entry(path, name)
+        except OSError as exc:
+            if exc.filename is None:
+                exc.filename = str(path)
+            raise
+
+    def inspect_entry(path, name):
         s = path.lstat()
         item = {'mode': s.st_mode, 'uid': s.st_uid, 'gid': s.st_gid,
                 'mtime_ns': s.st_mtime_ns, 'xattrs': attrs(path)}
@@ -250,7 +258,7 @@ def rebuild(stage, reports, candidates):
     system_ext = stage / 'donor/system_ext.img'
     verified_image(system_ext, layout['ota_payload_metadata']['donor']['partitions']['system_ext'])
     profile = {'system_ext': command(['dump.erofs', '-s', system_ext]),
-               'compression': 'legacy LZ4, 4096-byte physical clusters',
+               'compression': 'compact LZ4, 4096-byte physical clusters',
                'stock_boot_sha256': '27686a2a9b701eebd45497a038977c6cc77e855a3c43820421b6d7e7f0d573a4',
                'kernel_config_run': 47769717761}
     (reports / 'erofs-target.json').write_text(json.dumps(profile, indent=2) + '\n')
@@ -332,7 +340,7 @@ def rebuild(stage, reports, candidates):
                 write_tar(archive, original, expected, data_edits, embedded)
                 print(part + ' tar archive prepared; building EROFS', flush=True)
                 command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096',
-                         '-E', 'legacy-compress,^xattr-name-filter',
+                         '-E', '^xattr-name-filter',
                          '--preserve-mtime', '--tar=f', output, archive])
                 size = output.stat().st_size
                 if size % 4096 or size + sum(x['bytes'] for x in result.values()) > budget:

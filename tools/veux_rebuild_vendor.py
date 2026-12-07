@@ -97,7 +97,7 @@ def rebuild(stage, reports, output):
             expected = expected_tree(original, edits)
             archive = Path(tmp) / 'vendor.tar'
             write_tar(archive, root, expected, edits)
-            command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096', '-E', 'legacy-compress,^xattr-name-filter',
+            command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096', '-E', '^xattr-name-filter',
                      '--preserve-mtime', '--tar=f', output, archive])
         candidate_bytes = output.stat().st_size
         if candidate_bytes % 4096 or candidate_bytes > limit:
