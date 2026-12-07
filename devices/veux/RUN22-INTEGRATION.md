@@ -1,0 +1,7 @@
+# Run 22: actual reconstructed images pass VINTF
+
+Run 22 (47755541365) passed 68 unit tests, the real EROFS metadata preflight, all source image checks, the OEM overlay check, vendor reconstruction, actual system/product reconstruction (4,496 and 293 verified paths), and VINTF on the reconstructed images. The resulting logical group screen leaves 88,293,376 bytes, not verified physical super capacity. The final guard still fails because the port and installer are incomplete.
+
+The next candidate applies the existing validated first-stage ramdisk fstab.default and fstab.emmc patches to Xiaomi's source-verified vendor_boot. It follows the Android vendor boot v3/v4 header layout (https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions), preserves the original DTB, bootconfig, table board IDs and unedited ramdisk entries, and verifies compression round trips. Stale AVB data is not carried into the unsigned intermediate. No flashing or AVB bypass is implemented. Six local synthetic tests passed; real source image and LZ4 behavior require CI validation.
+
+Next work: validate first-stage DTB mount requirements and stock kernel EROFS support, integrate ColorOS my_* partitions and their init/SELinux behavior, check runtime libraries and hardware services, verify physical dynamic partition geometry, produce coherent AVB metadata and safe recovery packaging. Do not release intermediate images.
