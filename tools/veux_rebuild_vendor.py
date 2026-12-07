@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from veux_vendor_space import prepare_writable, vendor_limit
 
 
 NAMES = ('fstab.default', 'fstab.emmc')
@@ -21,7 +22,8 @@ def digest(path):
 
 
 def command(args, allowed=(0,)):
-    p = subprocess.run([str(x) for x in args], text=True, capture_output=True, timeout=900)
+    p = subprocess.run([str(x) for x in args], text=True, capture_output=True, timeout=900,
+                       env={**os.environ, 'LC_ALL': 'C'})
     if p.returncode not in allowed:
         raise RuntimeError(f'{args[0]} failed ({p.returncode}): {(p.stdout + p.stderr)[-4000:]}')
     return p.stdout
@@ -87,14 +89,12 @@ def rebuild(stage, reports, output):
     if output.exists():
         raise ValueError('candidate output already exists')
     output.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(output.parent).free < pin['bytes'] + 2 * 1024**3:
+    limit, initial_headroom = vendor_limit(layout, pin['bytes'])
+    if shutil.disk_usage(output.parent).free < limit + 2 * 1024**3:
         raise ValueError('insufficient space for independent candidate')
     shutil.copyfile(source, output)
     try:
-        command(['e2fsck', '-f', '-n', output])
-        features = command(['dumpe2fs', '-h', output])
-        if any('shared_blocks' in line.split() for line in features.splitlines() if line.startswith('Filesystem features:')):
-            command(['e2fsck', '-f', '-y', '-E', 'unshare_blocks', output], allowed=(0, 1))
+        candidate_bytes = prepare_writable(output, pin['bytes'], limit, command)
         with mount_ext4(output, True) as root:
             metadata = apply(root, patches, records)
         command(['e2fsck', '-f', '-n', output])
@@ -103,11 +103,15 @@ def rebuild(stage, reports, output):
                 p = root / 'etc' / name
                 if file_metadata(p) != metadata[name] or digest(p) != records['vendor-' + name]['candidate_sha256']:
                     raise ValueError('remount verification failed: ' + name)
-        if output.stat().st_size != pin['bytes'] or digest(source) != pin['sha256']:
+        if (output.stat().st_size != candidate_bytes or candidate_bytes > limit
+                or digest(source) != pin['sha256']):
             raise ValueError('candidate size or original stock integrity changed')
         return {'status': 'verified_filesystem_candidate', 'flashable': False,
                 'bytes': output.stat().st_size, 'sha256': digest(output),
                 'original_sha256': pin['sha256'], 'verified_files': list(NAMES),
+                'original_bytes': pin['bytes'], 'logical_vendor_limit_bytes': limit,
+                'logical_group_remaining_bytes': initial_headroom - (candidate_bytes - pin['bytes']),
+                'physical_super_geometry_verified': False,
                 'avb_verified': False, 'vendor_boot_rebuilt': False,
                 'note': 'EXT4 checked and patched files verified after remount; original AVB metadata is no longer valid. Not for flashing.'}
     except Exception:
