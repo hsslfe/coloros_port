@@ -16,7 +16,8 @@ import zipfile
 
 MAX_ARCHIVE = 3 * 1024**3
 MAX_EXPANDED = 10 * 1024**3
-REQUIRED = {"bin/checkvintf", "bin/apexd_host", "bin/deapexer"}
+REQUIRED = {"bin/checkvintf", "bin/apexd_host", "bin/deapexer",
+            "bin/debugfs_static", "bin/fsck.erofs"}
 
 
 def digest(path):
@@ -74,7 +75,7 @@ def unpack(archive, output, expected):
                         shutil.copyfileobj(src, dst, 1024 * 1024)
                     target.chmod((mode & 0o755) or 0o644)
             if not REQUIRED <= names:
-                raise ValueError("Bundle lacks checkvintf, apexd_host or deapexer")
+                raise ValueError("Bundle lacks required host tools: " + ", ".join(sorted(REQUIRED - names)))
         for name in REQUIRED:
             p = dest / name
             if not p.is_file():
@@ -125,10 +126,12 @@ def main():
     url = os.environ.get("VEUX_OTATOOLS_URL", "").strip()
     result = {"status": "not_configured", "compatibility_verified": False,
               "reason": "A modern Android OTA tool bundle must be supplied; public Android CI rejected artifact access with HTTP 403."}
-    rc = 0
+    # Missing tools are a real dependency failure, not a passed validation.
+    rc = 1
     if pin or url:
         try:
             result = acquire(a.archive, a.output, pin, url)
+            rc = 0
         except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
             result = {"status": "error", "reason": str(exc), "compatibility_verified": False}
             rc = 1

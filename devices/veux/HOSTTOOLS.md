@@ -1,0 +1,9 @@
+# Mandatory Android 16 host tools
+
+The ROM is not release-ready unless VINTF passes with the donor APEX modules activated. Missing tools are a failed dependency; independent filesystem engineering may continue, but no installer may be released. A cached archive is accepted only if it matches the configured SHA-256.
+
+Use a trusted Linux x86_64 Android 16 `otatools.zip` from a known official AOSP CI build or from an existing trusted Android 16 source checkout. Google documents downloading this archive from https://ci.android.com/ (https://source.android.com/docs/core/tests/vts/vts-on-gsi). Previous runner requests to Android CI returned HTTP 403; do not bypass access restrictions or download anonymous repacks.
+
+For an already synced and configured Android 16 build tree, source build/envsetup.sh, select its working lunch target, then run `m otatools-package`. Locate the generated otatools.zip under out/ and record the source manifest revision, build ID and archive SHA-256. Verify the archive includes bin/checkvintf, bin/apexd_host, bin/deapexer, bin/debugfs_static, bin/fsck.erofs and accompanying runtime libraries. AOSP's apexd_host explicitly requires debugfs_static and fsck.erofs (https://android.googlesource.com/platform/system/apex/+/81b963fb80c72b9194908f5b19482e24c064c4c2/tools/apexd_host.py).
+
+Set repository variable VEUX_OTATOOLS_SHA256 to the trusted archive hash and secret VEUX_OTATOOLS_URL to its authorized HTTPS download URL. Do not commit credentials or URLs with signed query parameters. The existing workflow will cache the verified archive. A full AOSP checkout/build is not suitable for a standard hosted runner's storage without an independently provisioned environment; do not change runner billing. After supplying the archive, validate real APEX activation and VINTF output. The existing checker is static and does not substitute for kernel/SKU verification or on-device testing of the reconstructed images.
