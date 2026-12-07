@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 08d63d6d6519e4491eee006add7a29d76c72d129
+          ref: bf31cf6493ac0905bccb22d6178e54e68ab5776f
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -181,7 +181,7 @@ jobs:
             echo '::error::No complete staging/audit report yet.'
             exit 1
           fi
-      - name: Inspect verified OPlus hardware reference images and integrate my partitions
+      - name: Verify OPlus hardware references and system-root embedding plan
         id: oplus_mounts
         if: ${{ !cancelled() && steps.layout.outcome == 'success' }}
         timeout-minutes: 25
@@ -192,7 +192,7 @@ jobs:
           magiskboot="$PWD/bin/Linux/x86_64/magiskboot"
           chmod +x "$tool" "$unpacker" "$magiskboot"
           sudo python3 tools/veux_oplus_mounts.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/roms/donor.zip" "$RUNNER_TEMP/reports" --payload-tool "$tool" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot"
-      - name: Prepare source-verified Xiaomi EROFS and OPlus mount patches
+      - name: Prepare source-verified Xiaomi EROFS mount patches for embedded OPlus directories
         id: mountpatch
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.oplus_mounts.outcome == 'success' }}
         run: |
@@ -212,7 +212,7 @@ jobs:
         timeout-minutes: 10
         run: |
           sudo python3 tools/veux_rebuild_vendor_boot.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates"
-      - name: Rebuild validated ColorOS system and product filesystems
+      - name: Rebuild ColorOS system with all verified OPlus trees and product filesystem
         id: framework_rebuild
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.vendor_rebuild.outcome == 'success' && steps.vintf_oem.outcome == 'success' }}
         timeout-minutes: 100
