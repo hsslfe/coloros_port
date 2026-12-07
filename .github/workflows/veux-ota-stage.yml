@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 1ef15a340d76955539f8fac7fb23cb9f3f2bb70d
+          ref: 0296db5860d67675eb0ee5b3a4b5c2480a043943
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -232,63 +232,38 @@ jobs:
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
         run: python3 tools/veux_device_review.py "$RUNNER_TEMP/reports"
-      - name: Fastboot release readiness (super geometry, integration and AVB required)
+      - name: Build and verify unlocked-device engineering fastboot ZIP
+        id: fastboot
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 75
         env:
-          DONOR_RESULT: ${{ steps.donor.outcome }}
-          BASE_RESULT: ${{ steps.base.outcome }}
-          STAGE_RESULT: ${{ steps.stage.outcome }}
-          AUDIT_RESULT: ${{ steps.audit.outcome }}
           VINTF_RESULT: ${{ steps.vintf.outcome }}
-          VINTF_OEM_RESULT: ${{ steps.vintf_oem.outcome }}
-          HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
-          LAYOUT_RESULT: ${{ steps.layout.outcome }}
-          VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
-          FRAMEWORK_REBUILD_RESULT: ${{ steps.framework_rebuild.outcome }}
-          VENDOR_BOOT_REBUILD_RESULT: ${{ steps.vendor_boot_rebuild.outcome }}
-          EROFS_PREFLIGHT_RESULT: ${{ steps.erofs_preflight.outcome }}
-          EROFS_TOOLS_RESULT: ${{ steps.erofs_tools.outcome }}
           POLICY_RESULT: ${{ steps.policy.outcome }}
+          BOOT_RESULT: ${{ steps.vendor_boot_rebuild.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
-          MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
-          OPLUS_MOUNTS_RESULT: ${{ steps.oplus_mounts.outcome }}
-          DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
-          BASE_CACHE_HIT: ${{ steps.base_cache.outputs.cache-hit }}
-          DONOR_SAVE_RESULT: ${{ steps.donor_save.outcome }}
-          BASE_SAVE_RESULT: ${{ steps.base_save.outcome }}
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib, sys
-          reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
-          rows = [('Pinned EROFS source build', 'EROFS_TOOLS_RESULT'), ('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
-                  ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
-                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Reconstructed split SELinux policy', 'POLICY_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('OPlus first-stage mount integration', 'OPLUS_MOUNTS_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('Vendor boot reconstruction', 'VENDOR_BOOT_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
-                  ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
-                  ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-              f.write('\n## Engineering pipeline — no flashable ROM\n\n| Stage | Result |\n|---|---|\n')
-              for label, key in rows:
-                  f.write(f'| {label} | {os.environ.get(key) or "not run"} |\n')
-              p = reports / 'port-plan.json'
-              if p.is_file():
-                  f.write('\n### Preliminary worklist from input images (before reconstruction)\n')
-                  for issue in json.loads(p.read_text())['release_blockers']:
-                      f.write(f'- {issue}\n')
-              p = reports / 'device-integration.json'
-              if p.is_file():
-                  f.write('\n### Device-specific findings\n')
-                  for issue in json.loads(p.read_text())['findings']:
-                      f.write(f'- {issue}\n')
-              p = reports / 'hosttools.json'
-              if p.is_file():
-                  h = json.loads(p.read_text())
-                  f.write(f"\nHost tool status: {h['status']}\n")
-                  if h.get('reason'):
-                      f.write(h['reason'] + '\n')
-              f.write('\nCache save status alone does not prove retention. No ROM installer was produced.\n')
-          sys.exit('Fastboot package remains blocked: full OPlus integration, physical super geometry, AVB and fastboot packaging are not yet verified.')
-          PY
+          set -euo pipefail
+          for result in "$VINTF_RESULT" "$POLICY_RESULT" "$BOOT_RESULT" "$REVIEW_RESULT"; do
+            if [[ "$result" != success ]]; then
+              echo "::error::See the first failed prerequisite. The engineering package requires verified rebuilt images."
+              exit 1
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/release"
+          out="$RUNNER_TEMP/release/ColorOS16-veux-IN-fastboot-test.zip"
+          sudo env "PATH=$RUNNER_TEMP/modern-otatools/bin:$PWD/otatools/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            python3 tools/veux_fastboot_test.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/veux-candidates" "$RUNNER_TEMP/reports" "$out"
+          cd "$RUNNER_TEMP/release"
+          sha256sum ColorOS16-veux-IN-fastboot-test.zip | tee "$RUNNER_TEMP/reports/fastboot.sha256" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Engineering build for an unlocked veux on the matching India firmware. Physical boot and hardware tests are pending.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified fastboot ZIP
+        if: ${{ steps.fastboot.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ${{ runner.temp }}/release/ColorOS16-veux-IN-fastboot-test.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload engineering reports
         if: ${{ always() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@v7.0.2
@@ -296,6 +271,7 @@ jobs:
           name: veux-ota-diagnostics
           path: |
             ${{ runner.temp }}/reports/*.json
+            ${{ runner.temp }}/reports/fastboot.sha256
             ${{ runner.temp }}/reports/erofs-preflight.log
             ${{ runner.temp }}/reports/erofs-tools.log
             ${{ runner.temp }}/reports/mount-patches/*
