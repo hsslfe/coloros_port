@@ -164,8 +164,12 @@ def parse(data):
             'fragments': fragments, 'dtb': dtb, 'bootconfig': config, 'stock_avb_footer': footer}
 
 
-def rebuild(data, edits):
+def rebuild(data, edits, dtb=None):
     src = parse(data)
+    if dtb is not None:
+        if len(dtb) != len(src["dtb"]):
+            raise ValueError("DTB length changed")
+        src["dtb"] = dtb
     fragments, found, records, offset = [], set(), [], 0
     table = bytearray()
     for entry, compressed in src['fragments']:
@@ -229,11 +233,13 @@ def main():
         source = a.stage / 'base/vendor_boot.img'
         verified_image(source, layout['ota_payload_metadata']['base']['partitions']['vendor_boot'])
         data = source.read_bytes()
-        from veux_dtb_mounts import check_images
+        from veux_dtb_mounts import check_images, patch_vendor_trees
         from veux_mount_patch import EROFS_PARTITIONS
         dtbo = a.stage / 'base/dtbo.img'
         verified_image(dtbo, layout['ota_payload_metadata']['base']['partitions']['dtbo'])
-        dt_report = check_images({'vendor_boot': parse(data)['dtb'], 'dtbo': dtbo.read_bytes()}, EROFS_PARTITIONS)
+        original_dtb = parse(data)['dtb']
+        dtb = patch_vendor_trees(original_dtb, EROFS_PARTITIONS)
+        dt_report = check_images({'vendor_boot': dtb, 'dtbo': dtbo.read_bytes()}, EROFS_PARTITIONS)
         # Locate exact stock files, then reproduce the previously validated patch.
         from veux_mount_patch import parse_newc
         originals = {}
@@ -252,7 +258,8 @@ def main():
             if sha(old.encode()) != rec['source_sha256'] or sha(new.encode()) != rec['candidate_sha256'] or (patches / (label + '.candidate')).read_bytes() != new.encode():
                 raise ValueError('mount patch provenance mismatch: ' + name)
             edits[name] = (old.encode(), new.encode())
-        image, result = rebuild(data, edits)
+        image, result = rebuild(data, edits, dtb)
+        result['original_dtb_sha256'] = sha(original_dtb)
         result['dt_mounts'] = dt_report
         verified_image(source, layout['ota_payload_metadata']['base']['partitions']['vendor_boot'])
         with output.open('xb') as f:

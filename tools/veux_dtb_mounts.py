@@ -4,7 +4,7 @@ import struct
 MAGIC = bytes.fromhex('d00dfeed')
 
 
-def nodes(blob):
+def nodes(blob, offsets=None):
     _, size, struct_off, strings_off, _, version, _, _, strings_len, struct_len = struct.unpack_from('>10I', blob)
     if version < 17 or size > len(blob) or max(struct_off + struct_len, strings_off + strings_len) > size:
         raise ValueError('Invalid device tree bounds')
@@ -28,7 +28,12 @@ def nodes(blob):
             if key >= len(names) or pos + count > len(tree) or not stack:
                 raise ValueError('Invalid device tree property')
             attr = names[key:names.index(b'\0', key)].decode('ascii')
-            items['/'.join(stack) or '/'][attr] = tree[pos:pos + count]
+            path = '/'.join(stack) or '/'
+            if attr in items[path]:
+                raise ValueError('Duplicate property in ' + path)
+            if offsets is not None:
+                offsets[path, attr] = struct_off + pos
+            items[path][attr] = tree[pos:pos + count]
             pos = (pos + count + 3) & ~3
         elif token == 9 and not stack:
             return items
@@ -65,3 +70,45 @@ def check_images(images, erofs_parts):
             raise ValueError('No device trees found in ' + label)
         report[label] = {'trees': count, 'mounts': mounts}
     return report
+
+
+def patch_vendor_trees(data, parts):
+    """Keep all FDT offsets stable, including Qualcomm concatenated tree boundaries."""
+    out = bytearray(data)
+    pos = 0
+    while (start := data.find(MAGIC, pos)) >= 0:
+        size, = struct.unpack_from('>I', data, start + 4)
+        if size < 40 or start + size > len(data):
+            raise ValueError('Invalid vendor FDT size')
+        pos = start + size
+        offsets = {}
+        expected = nodes(data[start:pos], offsets)
+        for path, props in expected.items():
+            if not path.startswith('/firmware/android/fstab/') or props.get('type') != b'ext4\0':
+                continue
+            part = path.rsplit('/', 1)[-1].split('@')[0]
+            if part not in parts or props.get('status', b'okay\0') in (b'disabled\0', b'fail\0'):
+                continue
+            for key in ('mnt_point', 'mount_point'):
+                if key in props and props[key] != ('/' + part).encode() + b'\0':
+                    raise ValueError('Ambiguous FDT mount: ' + path)
+            changes = {'type': b'erofs\0'}
+            if 'mnt_flags' in props:
+                flags = props['mnt_flags'].rstrip(b'\0').split(b',')
+                if b'ro' not in flags or b'rw' in flags:
+                    raise ValueError('Unexpected mount flags: ' + repr(flags))
+                changes['mnt_flags'] = b','.join(f for f in flags if f not in
+                                                (b'barrier=1', b'discard')) + b'\0'
+            for key, value in changes.items():
+                off = start + offsets[path, key]
+                capacity = (len(props[key]) + 3) & ~3
+                used = (len(value) + 3) & ~3
+                if used > capacity:
+                    raise ValueError('FDT property cannot grow')
+                struct.pack_into('>I', out, off - 8, len(value))
+                # FDT_NOP consumes one word per freed slot after a shortened property.
+                out[off:off + capacity] = value.ljust(used, b'\0') + struct.pack('>I', 4) * ((capacity - used) // 4)
+                props[key] = value
+        if nodes(bytes(out[start:pos])) != expected:
+            raise ValueError('Unexpected FDT modification')
+    return bytes(out)
