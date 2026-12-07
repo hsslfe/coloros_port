@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from veux_framework_tar import expected_tree, write_tar
 from veux_matrix_labels import matrix_label
+from veux_embed_oplus import embedded_names, embed_tree, embedding_credit
 
 PARTS = ('system', 'product')
 OEM = 'compatibility_matrix.veux_oem.xml'
@@ -103,7 +104,7 @@ def verified_image(path, pin):
         raise ValueError('image integrity mismatch: ' + path.name)
 
 
-def group_budget(layout, vendor):
+def group_budget(layout, vendor, embedded=()):
     screen = layout['ota_group_screen']
     if layout['status'] != 'verified' or not layout['extracted_image_hashes_verified'] or not screen['fits_declared_group_sizes']:
         raise ValueError('verified OTA layout required')
@@ -118,6 +119,8 @@ def group_budget(layout, vendor):
     if used != g['candidate_bytes'] or g['limit_bytes'] - used != g['headroom_bytes'] or sizes['vendor'] != vendor['original_bytes']:
         raise ValueError('inconsistent logical group accounting')
     other = used - sum(sizes[p] for p in (*PARTS, 'vendor')) + vendor['bytes']
+    if embedded:
+        other -= embedding_credit(sizes, embedded, layout['ota_payload_metadata']['donor']['partitions'])
     budget = g['limit_bytes'] - other - RESERVE
     if budget <= 0:
         raise ValueError('no logical group room for framework images')
@@ -235,7 +238,9 @@ def rebuild(stage, reports, candidates):
     records = {r['partition']: r for r in check['oem_matrix_candidate']}
     if len(check['oem_matrix_candidate']) != len(PARTS) or set(records) != set(PARTS):
         raise ValueError('unexpected validated matrix partition set')
-    budget, other, limit = group_budget(layout, vendor)
+    embed_plan = read_json(reports / 'oplus-mount-plan.json')
+    my_parts = embedded_names(embed_plan)
+    budget, other, limit = group_budget(layout, vendor, my_parts)
     verified_image(candidates / 'vendor.img', vendor)
     outputs = [candidates / (part + '.img') for part in PARTS]
     if any(p.exists() or p.is_symlink() for p in outputs):
@@ -244,7 +249,7 @@ def rebuild(stage, reports, candidates):
     label_evidence = {'context_sources': context_sources, 'matrices': []}
     label_report_path = reports / 'framework-labels.json'
     label_report_path.write_text(json.dumps(label_evidence, indent=2) + '\n')
-    result = {}
+    result, merged = {}, {}
     try:
         for part, output in zip(PARTS, outputs):
             source = stage / 'donor' / (part + '.img')
@@ -256,6 +261,17 @@ def rebuild(stage, reports, candidates):
                 original = stack.enter_context(mount_image(source))
                 stock = root_for(stack.enter_context(mount_image(base)), part)
                 before = inventory(original)
+                embedded = {}
+                if part == 'system':
+                    for my in sorted(my_parts):
+                        image = stage / 'donor' / (my + '.img')
+                        verified_image(image, pins['donor']['partitions'][my])
+                        root_image = stack.enter_context(mount_image(image))
+                        tree = inventory(root_image)
+                        before = embed_tree(before, my, tree)
+                        embedded[my] = root_image
+                        merged[my] = {'source_sha256': pins['donor']['partitions'][my]['sha256'], 'paths': len(tree), 'target': '/' + my}
+                        print('Embedding verified ' + my + ': ' + str(len(tree)) + ' paths', flush=True)
                 # Direct tar import preserves source inode metadata that an ext4
                 # staging tree cannot represent (e.g. non-0777 symlink modes).
                 logical = sum(x.get('bytes', 0) for name, x in before.items()
@@ -282,7 +298,7 @@ def rebuild(stage, reports, candidates):
                 expected[target.relative_to(original).as_posix()]['xattrs'] = metadata
                 edits = {Path(name).name: expected[name]['sha256'] for name in data_edits}
                 archive = tmp / 'source.tar'
-                write_tar(archive, original, expected, data_edits)
+                write_tar(archive, original, expected, data_edits, embedded)
                 print(part + ' tar archive prepared; building EROFS', flush=True)
                 command(['mkfs.erofs', '-zlz4hc,12', '-C', '65536',
                          '--preserve-mtime', '--tar=f', output, archive])
@@ -292,6 +308,9 @@ def rebuild(stage, reports, candidates):
                 command(['fsck.erofs', output])
                 with mount_image(output) as mounted:
                     compare(expected, inventory(mounted))
+                if part == 'system':
+                    for my in embedded:
+                        verified_image(stage / 'donor' / (my + '.img'), pins['donor']['partitions'][my])
                 result[part] = {'bytes': size, 'sha256': digest(output), 'verified_paths': len(expected),
                                 'original_sha256': pins['donor']['partitions'][part]['sha256'],
                                 'edited_matrix_hashes': edits, 'metadata_verified': True, 'rebuild_method': 'direct_pax_tar',
@@ -303,9 +322,10 @@ def rebuild(stage, reports, candidates):
         if remaining < RESERVE:
             raise ValueError('insufficient logical group reserve')
         return {'status': 'verified_framework_filesystems', 'flashable': False,
-                'partitions': result, 'logical_group_remaining_bytes': remaining,
+                'partitions': result, 'embedded_oplus_partitions': merged,
+                'standalone_oplus_partitions': [], 'logical_group_remaining_bytes': remaining,
                 'physical_super_geometry_verified': False, 'kernel_erofs_verified': False,
-                'avb_verified': False, 'note': 'Rebuilt EROFS images verified by remount; run VINTF on these actual images next.'}
+                'avb_verified': False, 'note': 'Rebuilt EROFS images including all source-verified my_* trees verified by remount; internal bind alias, policy and property compatibility still require integration.'}
     except Exception:
         for output in outputs:
             output.unlink(missing_ok=True)

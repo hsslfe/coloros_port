@@ -3,6 +3,7 @@ import hashlib
 import io
 import stat
 import tarfile
+from veux_embed_oplus import source_file
 
 
 def pax_time(ns):
@@ -60,7 +61,8 @@ def expected_tree(original, edits):
     return result
 
 
-def write_tar(path, root, expected, edits):
+def write_tar(path, root, expected, edits, embedded=None):
+    embedded = embedded or {}
     # Insertion order is the original pre-order walk; append new independent XMLs.
     written = set()
     with tarfile.open(path, 'x', format=tarfile.PAX_FORMAT, encoding='utf-8', errors='surrogateescape') as archive:
@@ -73,7 +75,7 @@ def write_tar(path, root, expected, edits):
                     raise ValueError('matrix edit is not a regular file: ' + name)
                 archive.addfile(ti, io.BytesIO(edits[name][0]))
             elif ti.isreg():
-                with (root / name).open('rb') as source:
+                with source_file(root, name, embedded).open('rb') as source:
                     archive.addfile(ti, source)
             else:
                 archive.addfile(ti)

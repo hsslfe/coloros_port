@@ -53,7 +53,8 @@ def rewrite(text, oplus_plan=None):
     if changed != CORE:
         raise ValueError("missing expected stock core mounts: " + ",".join(sorted(CORE - changed)))
     updated = apply_rows("".join(output), oplus_plan)
-    return updated, {"oplus_mounts": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan else [],
+    return updated, {"oplus_mounts": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan and oplus_plan.get("mode") != "system_root_embed" else [],
+                     "embedded_oplus_partitions": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan and oplus_plan.get("mode") == "system_root_embed" else [],
                      "core_filesystems": sorted(changed),
                              "disabled_stock_overlay_rows": removed_overlays}
 
@@ -152,7 +153,7 @@ def main():
     oplus_plan = None
     if args.oplus_plan:
         oplus_plan = json.loads(args.oplus_plan.read_text())
-        if oplus_plan.get("status") != "verified_mount_candidate":
+        if oplus_plan.get("status") not in ("verified_mount_candidate", "verified_embed_candidate"):
             raise ValueError("OPlus plan is not verified")
         result["oplus_plan"] = oplus_plan
     try:

@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 
+from veux_embed_oplus import bind_plan, embedded_names
+
 CORE_FLAGS = {'wait', 'slotselect', 'logical', 'first_stage_mount'}
 AVB_CHAIN = 'avb=vbmeta_system'
 MY_NAME = re.compile(r'my_[a-z0-9_]+\Z')
@@ -69,6 +71,11 @@ def choose_rows(sources, filesystems, mountpoints):
 
 def apply_rows(text, plan):
     if plan is None:
+        return text
+    if plan.get('mode') == 'system_root_embed':
+        names = embedded_names(plan)
+        if any(len(c) >= 2 and (c[0] in names or c[1].removeprefix('/') in names) for c in (l.split('#', 1)[0].split() for l in text.splitlines())):
+            raise ValueError('stock mount conflicts with embedded OPlus directory')
         return text
     if plan['status'] != 'verified_mount_candidate' or plan['problems']:
         raise ValueError('verified OPlus mount plan required')
@@ -193,15 +200,16 @@ def inspect(stage, archive, layout, tool, unpacker, magiskboot):
                 if data is not None:
                     keys = sorted({l.split('=', 1)[0].strip() for l in data.decode('utf-8', 'strict').splitlines() if '=' in l and not l.lstrip().startswith('#')})
                     imports[part] = {'sha256': sha(data), 'property_keys': keys}
-        rows, problems = choose_rows(sources, filesystems, mountpoints)
+        rows, problems = bind_plan(sources, filesystems, mountpoints)
     # Only metadata, names and hashes are persisted: no account or property values.
-    result = {'status': 'verified_mount_candidate' if not problems and rows else 'blocked',
+    result = {'status': 'verified_embed_candidate' if not problems and rows else 'blocked',
+              'mode': 'system_root_embed',
               'flashable': False, 'present_partitions': sorted(filesystems), 'rows': rows,
               'problems': problems, 'missing_requested_partitions': sorted(REQUESTED - set(filesystems)),
               'reference_image_hashes': source_pins, 'reference_files': inventory,
               'source_fstab_hashes': {k: sha(v.encode()) for k, v in sources},
               'property_import_sources': imports, 'avb_signed': False,
-              'note': 'Donor vendor/odm/vendor_boot are references only. Separate logical my_* mounts preserve original paths. AVB, SELinux compilation, account and property conflict resolution are separate gates.'}
+              'note': 'Donor vendor/odm/vendor_boot are references only. Donor default/emmc use bind aliases, not first-stage direct mounts. Embed verified my_* trees at their original system-root paths. Internal /mnt/vendor/my_* alias consumers, AVB, compiled SELinux, accounts and property conflicts require separate validation.'}
     return result
 
 
@@ -222,7 +230,7 @@ def main():
     print('OPlus mount integration:', result['status'], result.get('error', ''), flush=True)
     for problem in result.get('problems', []):
         print(json.dumps(problem), flush=True)
-    return 0 if result['status'] == 'verified_mount_candidate' else 1
+    return 0 if result['status'] == 'verified_embed_candidate' else 1
 
 
 if __name__ == '__main__':
