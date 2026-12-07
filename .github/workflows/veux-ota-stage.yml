@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: c9f360e9df17c7fc1d3ad09c3100c66c478ac979
+          ref: 9f0d41d83c636a0eb4f64c0accf3dabe8c4edb01
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -137,6 +137,12 @@ jobs:
         timeout-minutes: 30
         run: |
           sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
+      - name: Validate Xiaomi OEM matrix patch candidate with real VINTF
+        id: vintf_oem
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
+        timeout-minutes: 30
+        run: |
+          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf-oem-candidate.json" --matrix-out "$RUNNER_TEMP/reports/oem-matrix-patches"
       - name: Generate device-specific compatibility and storage worklist
         id: plan
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -173,6 +179,7 @@ jobs:
           STAGE_RESULT: ${{ steps.stage.outcome }}
           AUDIT_RESULT: ${{ steps.audit.outcome }}
           VINTF_RESULT: ${{ steps.vintf.outcome }}
+          VINTF_OEM_RESULT: ${{ steps.vintf_oem.outcome }}
           HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
           LAYOUT_RESULT: ${{ steps.layout.outcome }}
           VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
@@ -188,7 +195,7 @@ jobs:
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
-                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'),
+                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
                   ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
@@ -223,5 +230,6 @@ jobs:
           path: |
             ${{ runner.temp }}/reports/*.json
             ${{ runner.temp }}/reports/mount-patches/*
+            ${{ runner.temp }}/reports/oem-matrix-patches/*
           if-no-files-found: warn
           retention-days: 7
