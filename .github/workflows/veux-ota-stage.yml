@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 905aad9cbb5701998dd02d595237325f38ad54c1
+          ref: c0bebcac1785d8bda7c2a45450fa6d53cc3fb168
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -155,6 +155,12 @@ jobs:
           magiskboot="$PWD/bin/Linux/x86_64/magiskboot"
           chmod +x "$unpacker" "$magiskboot"
           sudo python3 tools/veux_mount_patch.py "$RUNNER_TEMP/veux-stage" --out "$RUNNER_TEMP/reports/mount-patches" --unpack-bootimg "$unpacker" --magiskboot "$magiskboot"
+      - name: Reconstruct and verify Xiaomi vendor filesystem candidate
+        id: vendor_rebuild
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.mountpatch.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          sudo python3 tools/veux_rebuild_vendor.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates/vendor.img"
       - name: Generate evidence-based Xiaomi device integration report
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
@@ -169,6 +175,7 @@ jobs:
           VINTF_RESULT: ${{ steps.vintf.outcome }}
           HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
           LAYOUT_RESULT: ${{ steps.layout.outcome }}
+          VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
@@ -182,7 +189,7 @@ jobs:
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
