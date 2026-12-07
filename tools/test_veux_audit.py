@@ -30,3 +30,16 @@ class AuditTests(unittest.TestCase):
                 data = inspect_tree(r, "donor", "my_stock", "/usr/bin/aapt")
             self.assertEqual([x["path"] for x in data["apk_candidates"]], ["app/Facebook/base.apk"])
             self.assertEqual(data["apk_count"], 3)
+            self.assertEqual(len(data["apk_inventory"]), 3)
+            self.assertTrue(any(x["privileged_path"] for x in data["apk_inventory"]))
+
+    def test_unreadable_apk_is_reported_not_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Path(d)
+            p = r / "unknown.apk"
+            p.write_bytes(b"test")
+            data = inspect_tree(r, "donor", "my_stock", None)
+            self.assertEqual(data["apk_scan_errors"], 1)
+            self.assertEqual(data["apk_scan_failures"], [{"path": "unknown.apk", "apk_bytes": 4}])
+            self.assertEqual(data["apk_candidates"], [])
+            self.assertTrue(p.exists())

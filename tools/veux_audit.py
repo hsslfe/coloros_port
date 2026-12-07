@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from veux_apk_inventory import package_record, candidate
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "devices/veux/debloat_policy.json").read_text())
@@ -27,7 +28,8 @@ def safe_files(root):
 def inspect_tree(root, role, part, aapt=None):
     out = {"vintf": [], "init_partition_references": [], "selinux_files": [],
            "fstab_entries": [], "apex_packages": [],
-           "properties": {}, "apk_candidates": [], "apk_scan_errors": 0, "apk_count": 0}
+           "properties": {}, "apk_candidates": [], "apk_inventory": [],
+           "apk_scan_failures": [], "apk_scan_errors": 0, "apk_count": 0}
     for p in safe_files(root):
         rel = p.relative_to(root).as_posix()
         if p.suffix in (".apex", ".capex"):
@@ -72,19 +74,17 @@ def inspect_tree(root, role, part, aapt=None):
                     out["properties"][f"{rel}:{key}"] = value
         if role == "donor" and part in POLICY["allowed_scan_partitions"] and p.suffix.lower() == ".apk":
             out["apk_count"] += 1
-            if not aapt or "priv-app" in p.relative_to(root).parts:
-                continue
             try:
+                if not aapt:
+                    raise ValueError('aapt unavailable')
                 badging = command(aapt, "dump", "badging", str(p)).stdout
-                match = re.search(r"^package: name='([^']+)'", badging, re.M)
-                if not match:
-                    out["apk_scan_errors"] += 1
-                    continue
-                if match.group(1) in POLICY["candidate_package_ids"]:
-                    out["apk_candidates"].append({"package": match.group(1), "path": rel,
-                                                   "apk_bytes": p.stat().st_size})
-            except (subprocess.SubprocessError, OSError):
+                record = package_record(badging, rel, p.stat().st_size)
+                out["apk_inventory"].append(record)
+                if candidate(record, POLICY["candidate_package_ids"]):
+                    out["apk_candidates"].append({k: record[k] for k in ("package", "path", "apk_bytes")})
+            except (ValueError, subprocess.SubprocessError, OSError):
                 out["apk_scan_errors"] += 1
+                out["apk_scan_failures"].append({"path": rel, "apk_bytes": p.stat().st_size})
     return out
 
 def inspect_image(image, role, aapt):
