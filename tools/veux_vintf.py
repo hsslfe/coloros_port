@@ -229,14 +229,29 @@ def prepare_oem_matrices(stage, roots, stack, out):
     return reports
 
 
-def check(stage, tool, matrix_out=None):
+def check(stage, tool, matrix_out=None, candidates=None, reports=None):
     result = {"compatible": False, "status": "error",
               "scope": "Static VINTF check only; SKU, kernel, ABI and actual device boot are not validated."}
     try:
         with ExitStack() as stack:
             roots = {}
+            selected = {}
+            if candidates is not None:
+                from veux_rebuild_framework import verified_image, read_json
+                framework = read_json(reports / "framework-rebuild.json")
+                vendor = read_json(reports / "vendor-rebuild.json")
+                if framework["status"] != "verified_framework_filesystems" or vendor["status"] != "verified_filesystem_candidate":
+                    raise ValueError("Verified reconstructed images required")
+                if set(framework["partitions"]) != {"system", "product"}:
+                    raise ValueError("Unexpected rebuilt partition set")
+                for part, pin in {**framework["partitions"], "vendor": vendor}.items():
+                    image = candidates / (part + ".img")
+                    verified_image(image, pin)
+                    selected[part] = image
+                result["scope"] = "Static VINTF on actual rebuilt system, product and vendor; no kernel, ABI or boot validation."
+                result["rebuilt_image_sha256"] = {p: pin["sha256"] for p, pin in {**framework["partitions"], "vendor": vendor}.items()}
             for part, role in PARTITIONS.items():
-                mount = stack.enter_context(mount_image(stage / role / (part + ".img")))
+                mount = stack.enter_context(mount_image(selected.get(part, stage / role / (part + ".img"))))
                 roots[part] = root_for(mount, part)
             if matrix_out is not None:
                 result["scope"] = "Source-backed OEM and legacy platform matrix overlay candidate only; not rebuilt images; no kernel, ABI or boot validation."
@@ -267,9 +282,12 @@ def main():
     parser.add_argument("stage", type=Path)
     parser.add_argument("--tool", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--matrix-out", type=Path, help="Test source-backed OEM matrix overlay and save candidate fragments")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--matrix-out", type=Path, help="Test source-backed OEM matrix overlay and save candidate fragments")
+    mode.add_argument("--candidate-dir", type=Path, help="Check actual reconstructed images using their verified reports")
     args = parser.parse_args()
-    result = check(args.stage.resolve(), args.tool.resolve(), args.matrix_out)
+    result = check(args.stage.resolve(), args.tool.resolve(), args.matrix_out,
+                   args.candidate_dir, args.out.parent)
     args.out.write_text(json.dumps(result, indent=2) + "\n")
     print("Static VINTF check: " + result["status"])
     return 0 if result["compatible"] else 1
