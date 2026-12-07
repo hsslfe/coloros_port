@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: c0bebcac1785d8bda7c2a45450fa6d53cc3fb168
+          ref: c9f360e9df17c7fc1d3ad09c3100c66c478ac979
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
-          sudo apt-get install -y aria2 aapt
+          sudo apt-get install -y aria2 aapt e2fsprogs
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
       - name: Restore checksum-pinned Android host tools
