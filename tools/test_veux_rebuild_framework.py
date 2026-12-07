@@ -91,8 +91,8 @@ class FrameworkTests(unittest.TestCase):
                    'fragment_sha256': sha(b'fragment'), 'legacy_platform_candidates': recs}
             before = inventory(root)
             # Test actual writes, uid/mode/timestamps and hash checks; mock only the SELinux xattr.
-            with patch('veux_rebuild_framework.attrs', return_value={'security.selinux': b'test-label'}), patch('os.setxattr'):
-                out = apply_matrices(root, stock, 'system', rec, patches)
+            with patch('veux_rebuild_framework.attrs', return_value={'security.selinux': b'u:object_r:system_file:s0'}), patch('os.setxattr'), patch('veux_rebuild_framework.matrix_label', return_value=({'security.selinux': b'u:object_r:system_file:s0'}, {})):
+                out = apply_matrices(root, stock, 'system', rec, patches, [])
             self.assertEqual(out[OEM], sha(b'fragment'))
             after = inventory(root)
             for name in LEGACY:

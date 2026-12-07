@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tempfile
 from veux_framework_tar import expected_tree, write_tar
+from veux_matrix_labels import matrix_label
 
 PARTS = ('system', 'product')
 OEM = 'compatibility_matrix.veux_oem.xml'
@@ -123,7 +124,7 @@ def group_budget(layout, vendor):
     return budget, other, g['limit_bytes']
 
 
-def plan_matrices(root, stock, part, record, patches):
+def plan_matrices(root, stock, part, record, patches, contexts):
     if record['partition'] != part or record['file'] != part + '-' + OEM or record['source'] != 'base/' + part + '/etc/vintf/' + STOCK[part]:
         raise ValueError('unexpected OEM patch plan')
     directory = root / 'etc/vintf'
@@ -132,14 +133,14 @@ def plan_matrices(root, stock, part, record, patches):
     original = checked_file(stock, 'etc/vintf/' + STOCK[part])
     checked_bytes(original, record['source_sha256'])
     peer = checked_file(root, 'etc/vintf/' + PEERS[part])
-    metadata = attrs(peer)
-    label = metadata.get('security.selinux')
-    if not label or label != attrs(original).get('security.selinux') or set(metadata) != {'security.selinux'}:
-        raise ValueError('new matrix requires matching stock and donor SELinux labels')
+    prefix = '/' + part + '/etc/vintf/'
+    metadata, label_report = matrix_label(contexts, prefix + PEERS[part], prefix + OEM,
+                                          attrs(peer), attrs(original))
     pstat = peer.stat()
-    sstat = original.stat()
-    if (pstat.st_uid, pstat.st_gid) != (sstat.st_uid, sstat.st_gid) or stat.S_IMODE(pstat.st_mode) != 0o644 or stat.S_IMODE(sstat.st_mode) != 0o644:
-        raise ValueError('stock and donor matrix ownership/permissions differ')
+    if stat.S_IMODE(pstat.st_mode) != 0o644 or pstat.st_uid != original.stat().st_uid:
+        raise ValueError('unexpected donor VINTF XML owner/mode: ' + str((pstat.st_uid, pstat.st_gid, oct(pstat.st_mode))))
+    label_report.update(partition=part, uid=pstat.st_uid, gid=pstat.st_gid, mode='0644')
+    print('New matrix label: ' + json.dumps(label_report, sort_keys=True), flush=True)
     legacy = record['legacy_platform_candidates']
     if sorted(r['file'] for r in legacy) != (list(LEGACY) if part == 'system' else []):
         raise ValueError('unexpected platform matrix edits')
@@ -154,12 +155,12 @@ def plan_matrices(root, stock, part, record, patches):
     target = directory / OEM
     if target.exists() or target.is_symlink():
         raise ValueError('OEM matrix already exists')
-    return edits, fragment, target, peer, metadata
+    return edits, fragment, target, peer, metadata, label_report
 
 
-def apply_matrices(root, stock, part, record, patches):
+def apply_matrices(root, stock, part, record, patches, contexts):
     # Retained for unit-testing the verified matrix plan and old writable-tree path.
-    edits, fragment, target, peer, metadata = plan_matrices(root, stock, part, record, patches)
+    edits, fragment, target, peer, metadata, _ = plan_matrices(root, stock, part, record, patches, contexts)
     directory = target.parent
     pstat = peer.stat()
     parent_stat = directory.stat()
@@ -193,6 +194,37 @@ def command(args):
     return p.stdout
 
 
+def collect_contexts(stage, layout):
+    from veux_vintf import mount_image, root_for
+    # Static file contexts from the same five source partitions as checkvintf.
+    # Runtime APEX-generated contexts and compiled policy still require validation.
+    definitions = (
+        ('donor', 'system', 'plat', True),
+        ('donor', 'system_ext', 'system_ext', False),
+        ('donor', 'product', 'product', False),
+        ('base', 'vendor', 'vendor', True),
+        ('base', 'odm', 'odm', False),
+    )
+    contexts, sources = [], []
+    for role, part, prefix, required in definitions:
+        image = stage / role / (part + '.img')
+        verified_image(image, layout['ota_payload_metadata'][role]['partitions'][part])
+        with mount_image(image) as mounted:
+            root = root_for(mounted, part)
+            relative = 'etc/selinux/' + prefix + '_file_contexts'
+            path = root / relative
+            if not path.exists() and not path.is_symlink() and not required:
+                continue
+            path = checked_file(root, relative)
+            data = path.read_bytes()
+            if not data or len(data) > 16 * 1024**2 or b'\x00' in data:
+                raise ValueError('invalid text file contexts: ' + part)
+            contexts.append(data)
+            sources.append({'partition': role + '/' + part, 'path': relative,
+                            'sha256': hashlib.sha256(data).hexdigest()})
+    return contexts, sources
+
+
 def rebuild(stage, reports, candidates):
     from veux_vintf import mount_image, root_for
     layout = read_json(reports / 'ota-layout.json')
@@ -208,6 +240,10 @@ def rebuild(stage, reports, candidates):
     outputs = [candidates / (part + '.img') for part in PARTS]
     if any(p.exists() or p.is_symlink() for p in outputs):
         raise ValueError('framework output already exists')
+    contexts, context_sources = collect_contexts(stage, layout)
+    label_evidence = {'context_sources': context_sources, 'matrices': []}
+    label_report_path = reports / 'framework-labels.json'
+    label_report_path.write_text(json.dumps(label_evidence, indent=2) + '\n')
     result = {}
     try:
         for part, output in zip(PARTS, outputs):
@@ -232,8 +268,10 @@ def rebuild(stage, reports, candidates):
                 root = root_for(original, part)
                 if 'adb_keys' in before:
                     print(part + ' adb_keys source mode: ' + oct(before['adb_keys']['mode']), flush=True)
-                planned, fragment, target, peer, _ = plan_matrices(
-                    root, stock, part, records[part], reports / 'oem-matrix-patches')
+                planned, fragment, target, peer, metadata, label_report = plan_matrices(
+                    root, stock, part, records[part], reports / 'oem-matrix-patches', contexts)
+                label_evidence['matrices'].append(label_report)
+                label_report_path.write_text(json.dumps(label_evidence, indent=2) + '\n')
                 data_edits = {}
                 for path, data in planned.values():
                     rel = path.relative_to(original).as_posix()
@@ -241,6 +279,7 @@ def rebuild(stage, reports, candidates):
                 data_edits[target.relative_to(original).as_posix()] = (
                     fragment, peer.relative_to(original).as_posix())
                 expected = expected_tree(before, data_edits)
+                expected[target.relative_to(original).as_posix()]['xattrs'] = metadata
                 edits = {Path(name).name: expected[name]['sha256'] for name in data_edits}
                 archive = tmp / 'source.tar'
                 write_tar(archive, original, expected, data_edits)
