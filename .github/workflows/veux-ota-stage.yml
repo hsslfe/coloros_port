@@ -40,20 +40,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
       - name: Restore checksum-pinned Android host tools
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && vars.VEUX_OTATOOLS_SHA256 != '' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         id: tools_cache
         continue-on-error: true
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/hosttools/otatools.zip
-          key: veux-hosttools-v1-${{ vars.VEUX_OTATOOLS_SHA256 }}
+          key: veux-hosttools-v1-dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
       - name: Verify Android host tool bundle
         id: hosttools
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         timeout-minutes: 15
         env:
-          VEUX_OTATOOLS_SHA256: ${{ vars.VEUX_OTATOOLS_SHA256 }}
-          VEUX_OTATOOLS_URL: ${{ secrets.VEUX_OTATOOLS_URL }}
+          VEUX_OTATOOLS_SHA256: dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
+          VEUX_OTATOOLS_URL: https://github.com/hsslfe/coloros_port/releases/download/android16-hosttools/otatools.zip
         run: |
           python3 tools/veux_hosttools.py "$RUNNER_TEMP/hosttools/otatools.zip" "$RUNNER_TEMP/modern-otatools" "$RUNNER_TEMP/reports/hosttools.json"
       - name: Save verified Android host tool archive
@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/hosttools/otatools.zip
-          key: veux-hosttools-v1-${{ vars.VEUX_OTATOOLS_SHA256 }}
+          key: veux-hosttools-v1-dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1
       - name: Restore ColorOS archive
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         id: donor_cache
