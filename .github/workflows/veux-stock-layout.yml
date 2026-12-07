@@ -30,6 +30,7 @@ jobs:
             --connect-timeout=15 --timeout=45 --max-tries=4 --retry-wait=5 \
             --summary-interval=30 --console-log-level=notice --out=stock.tgz "${mirrors[@]}"
           test "$(stat -c %s stock.tgz)" = 5148950756
+          echo "fb2147aa4b6b6ee1d868049ea3843caa  stock.tgz" | md5sum -c -
           curl -fLsS --retry 3 https://github.com/hsslfe/coloros_port/releases/download/android16-hosttools/otatools.zip -o host.zip
           echo 'dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1  host.zip' | sha256sum -c -
           unzip -q host.zip -d host
@@ -56,8 +57,10 @@ jobs:
           PY
           export PATH="$RUNNER_TEMP/host/bin:$PATH" LD_LIBRARY_PATH="$RUNNER_TEMP/host/lib64"
           simg2img "$prefix/super.img" super.raw
-          lpdump --all super.raw > evidence/stock-super.txt
-          lpdump --json super.raw > evidence/stock-super.json
+          docker run --rm -v "$PWD/super.raw:/super.raw:ro" -v "$PWD/evidence:/out" alpine:3.20 \
+            sh -ec 'apk add --no-cache android-tools >/dev/null
+                    lpdump --all /super.raw > /out/stock-super.txt
+                    lpdump --json /super.raw > /out/stock-super.json'
           for name in vbmeta vbmeta_system; do
             avbtool info_image --image "$prefix/$name.img" > "evidence/$name.txt"
           done
