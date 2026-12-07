@@ -9,7 +9,7 @@ from veux_rebuild_framework import (apply_matrices, checked_file, compare, group
 
 
 def layout():
-    sizes = {'vendor': 100, 'system': 200, 'product': 20, 'other': 500}
+    sizes = {'vendor': 100, 'system': 200, 'product': 20, 'system_ext': 30, 'other': 470}
     limit = sum(sizes.values()) + 2 * RESERVE
     return {'status': 'verified', 'extracted_image_hashes_verified': True,
             'ota_group_screen': {'fits_declared_group_sizes': True, 'groups': [
@@ -21,7 +21,7 @@ class FrameworkTests(unittest.TestCase):
     def test_budget_charges_expanded_vendor(self):
         vendor = {'status': 'verified_filesystem_candidate', 'original_bytes': 100, 'bytes': 100 + RESERVE}
         budget, other, limit = group_budget(layout(), vendor)
-        self.assertEqual(budget, 220)
+        self.assertEqual(budget, 250)
         self.assertEqual(limit - other - budget, RESERVE)
 
     def test_budget_rejects_bad_accounting(self):

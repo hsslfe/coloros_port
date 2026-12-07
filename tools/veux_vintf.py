@@ -106,7 +106,8 @@ def activate_apex(tool, roots, apex, env):
     xml = ET.parse(info).getroot()
     if xml.tag != "apex-info-list":
         raise ValueError("Unexpected apex-info-list root")
-    return {"active_modules": sum(x.get("isActive") == "true" for x in xml),
+    return {"active_module_names": sorted(x.get("moduleName", "") for x in xml if x.get("isActive") == "true"),
+            "active_modules": sum(x.get("isActive") == "true" for x in xml),
             "entries": len(xml)}
 
 
@@ -242,13 +243,13 @@ def check(stage, tool, matrix_out=None, candidates=None, reports=None):
                 vendor = read_json(reports / "vendor-rebuild.json")
                 if framework["status"] != "verified_framework_filesystems" or vendor["status"] != "verified_filesystem_candidate":
                     raise ValueError("Verified reconstructed images required")
-                if set(framework["partitions"]) != {"system", "product"}:
+                if set(framework["partitions"]) != {"system", "product", "system_ext"}:
                     raise ValueError("Unexpected rebuilt partition set")
                 for part, pin in {**framework["partitions"], "vendor": vendor}.items():
                     image = candidates / (part + ".img")
                     verified_image(image, pin)
                     selected[part] = image
-                result["scope"] = "Static VINTF on actual rebuilt system, product and vendor; no kernel, ABI or boot validation."
+                result["scope"] = "Static VINTF on actual rebuilt system, system_ext, product and vendor; no kernel, ABI or boot validation."
                 result["rebuilt_image_sha256"] = {p: pin["sha256"] for p, pin in {**framework["partitions"], "vendor": vendor}.items()}
             for part, role in PARTITIONS.items():
                 mount = stack.enter_context(mount_image(selected.get(part, stage / role / (part + ".img"))))
@@ -265,6 +266,11 @@ def check(stage, tool, matrix_out=None, candidates=None, reports=None):
             result["base_first_api_level"] = api
             apex = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="veux-apex-")))
             result["apex"] = activate_apex(tool, roots, apex, env)
+            if candidates is not None:
+                from veux_vndk import requirement
+                required = requirement(roots["vendor"])
+                if required and required not in result["apex"]["active_module_names"]:
+                    raise ValueError("Vendor-required VNDK module did not activate: " + required)
             process = run(check_args(tool, roots, api, apex), env=env, timeout=300)
             status = classify(process)
             result.update(returncode=process.returncode, stdout=process.stdout[-60000:],

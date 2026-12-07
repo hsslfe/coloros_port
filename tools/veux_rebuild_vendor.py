@@ -10,7 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from veux_vendor_space import prepare_writable, vendor_limit
+from veux_vendor_space import ext4_info, prepare_writable, vendor_limit
 
 
 NAMES = ('fstab.default', 'fstab.emmc')
@@ -97,6 +97,16 @@ def rebuild(stage, reports, output):
         candidate_bytes = prepare_writable(output, pin['bytes'], limit, command)
         with mount_ext4(output, True) as root:
             metadata = apply(root, patches, records)
+        command(['e2fsck', '-f', '-n', output])
+        # Editing stock shared blocks requires temporary free space. Reclaim that
+        # space in the private copy before allocating its AVB hashtree and FEC.
+        command(['resize2fs', '-M', output])
+        block, count, _ = ext4_info(command(['dumpe2fs', '-h', output]))
+        candidate_bytes = block * count
+        if candidate_bytes > limit or output.stat().st_size < candidate_bytes or candidate_bytes % 4096:
+            raise ValueError('invalid minimized vendor geometry')
+        with output.open('r+b') as f:
+            f.truncate(candidate_bytes)
         command(['e2fsck', '-f', '-n', output])
         with mount_ext4(output, False) as root:
             for name in NAMES:

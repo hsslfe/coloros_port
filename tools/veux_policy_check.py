@@ -25,7 +25,7 @@ def policy_file(root, relative, required=False):
 def compile_policy(stage, candidates, compiler, evidence):
     images = {
         'system': candidates / 'system.img',
-        'system_ext': stage / 'donor/system_ext.img',
+        'system_ext': candidates / 'system_ext.img',
         'product': candidates / 'product.img',
         'vendor': candidates / 'vendor.img',
         'odm': stage / 'base/odm.img',

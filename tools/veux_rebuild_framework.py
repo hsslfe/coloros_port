@@ -14,7 +14,8 @@ from veux_framework_tar import expected_tree, write_tar
 from veux_matrix_labels import matrix_label
 from veux_embed_oplus import embedded_names, embed_tree, embedding_credit
 
-PARTS = ('system', 'product')
+MATRIX_PARTS = ('system', 'product')
+PARTS = (*MATRIX_PARTS, 'system_ext')
 OEM = 'compatibility_matrix.veux_oem.xml'
 LEGACY = ('compatibility_matrix.5.xml', 'compatibility_matrix.7.xml')
 STOCK = {'system': 'compatibility_matrix.device.xml', 'product': 'compatibility_matrix.xml'}
@@ -236,7 +237,7 @@ def rebuild(stage, reports, candidates):
     if check['status'] != 'pass' or check['compatible'] is not True or check['returncode'] != 0:
         raise ValueError('real VINTF patch validation required before rebuilding')
     records = {r['partition']: r for r in check['oem_matrix_candidate']}
-    if len(check['oem_matrix_candidate']) != len(PARTS) or set(records) != set(PARTS):
+    if len(check['oem_matrix_candidate']) != len(MATRIX_PARTS) or set(records) != set(MATRIX_PARTS):
         raise ValueError('unexpected validated matrix partition set')
     embed_plan = read_json(reports / 'oplus-mount-plan.json')
     my_parts = embedded_names(embed_plan)
@@ -245,7 +246,7 @@ def rebuild(stage, reports, candidates):
     outputs = [candidates / (part + '.img') for part in PARTS]
     if any(p.exists() or p.is_symlink() for p in outputs):
         raise ValueError('framework output already exists')
-    # Keep the unchanged system_ext image visible in the stock kernel compatibility review.
+    # Record the original system_ext features before converting it to the stock kernel format.
     system_ext = stage / 'donor/system_ext.img'
     verified_image(system_ext, layout['ota_payload_metadata']['donor']['partitions']['system_ext'])
     profile = {'system_ext': command(['dump.erofs', '-s', system_ext]),
@@ -292,18 +293,40 @@ def rebuild(stage, reports, candidates):
                 root = root_for(original, part)
                 if 'adb_keys' in before:
                     print(part + ' adb_keys source mode: ' + oct(before['adb_keys']['mode']), flush=True)
-                planned, fragment, target, peer, metadata, label_report = plan_matrices(
-                    root, stock, part, records[part], reports / 'oem-matrix-patches', contexts)
-                label_evidence['matrices'].append(label_report)
-                label_report_path.write_text(json.dumps(label_evidence, indent=2) + '\n')
                 data_edits = {}
-                for path, data in planned.values():
-                    rel = path.relative_to(original).as_posix()
-                    data_edits[rel] = (data, rel)
-                data_edits[target.relative_to(original).as_posix()] = (
-                    fragment, peer.relative_to(original).as_posix())
-                expected = expected_tree(before, data_edits)
-                expected[target.relative_to(original).as_posix()]['xattrs'] = metadata
+                expected = before
+                if part in MATRIX_PARTS:
+                    planned, fragment, target, peer, metadata, label_report = plan_matrices(
+                        root, stock, part, records[part], reports / 'oem-matrix-patches', contexts)
+                    label_evidence['matrices'].append(label_report)
+                    label_report_path.write_text(json.dumps(label_evidence, indent=2) + '\n')
+                    for path, data in planned.values():
+                        rel = path.relative_to(original).as_posix()
+                        data_edits[rel] = (data, rel)
+                    data_edits[target.relative_to(original).as_posix()] = (
+                        fragment, peer.relative_to(original).as_posix())
+                    expected = expected_tree(before, data_edits)
+                    expected[target.relative_to(original).as_posix()]['xattrs'] = metadata
+                if part == 'system_ext':
+                    from veux_vndk import requirement, find_module
+                    vendor_root = root_for(stack.enter_context(mount_image(candidates / 'vendor.img')), 'vendor')
+                    required = requirement(vendor_root)
+                    profile['vendor_vndk_module'] = required
+                    if required:
+                        donor_sys = root_for(stack.enter_context(mount_image(stage / 'donor/system.img')), 'system')
+                        if not (find_module(root, required) or find_module(donor_sys, required)):
+                            stock_sys = root_for(stack.enter_context(mount_image(stage / 'base/system.img')), 'system')
+                            package = find_module(stock, required) or find_module(stock_sys, required)
+                            if package is None:
+                                raise ValueError('Stock VNDK APEX missing: ' + required)
+                            peer = find_module(root, 'com.android.vndk.v34')
+                            if peer is None:
+                                raise ValueError('Missing donor VNDK package metadata template')
+                            rel = (peer.parent / (required + '.apex')).relative_to(original).as_posix()
+                            data_edits[rel] = (package.read_bytes(), peer.relative_to(original).as_posix())
+                            expected = expected_tree(before, data_edits)
+                            profile['restored_stock_vndk'] = {'module': required, 'sha256': digest(package)}
+                    (reports / 'erofs-target.json').write_text(json.dumps(profile, indent=2) + '\n')
                 edits = {Path(name).name: expected[name]['sha256'] for name in data_edits}
                 archive = tmp / 'source.tar'
                 write_tar(archive, original, expected, data_edits, embedded)
