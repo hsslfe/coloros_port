@@ -48,3 +48,30 @@ class VintfTests(unittest.TestCase):
         self.assertIn("--odm_path", args)
         self.assertIn("/mnt/vendor", args)
         self.assertIn("/tools", args)
+
+
+class OemMatrixTests(unittest.TestCase):
+    def test_source_preserved_and_duplicate_removed(self):
+        import xml.etree.ElementTree as ET
+        from veux_vintf import stock_oem_matrix
+        hal = '<hal format="hidl" optional="false"><name>vendor.test</name><version>1.0</version><interface><name>ITest</name><instance>default</instance></interface></hal>'
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "matrix.xml"
+            p.write_text('<compatibility-matrix version="5.0" type="framework">' + hal + hal + '<hal><name>android.hardware.memtrack</name></hal></compatibility-matrix>')
+            result = ET.fromstring(stock_oem_matrix(p, frozenset({"vendor.test"})))
+            self.assertEqual(len(result.findall("hal")), 1)
+            self.assertEqual(result.find("hal").get("optional"), "false")
+            self.assertEqual(result.findtext("hal/version"), "1.0")
+            self.assertEqual(result.findtext("hal/interface/instance"), "default")
+            with self.assertRaises(ValueError):
+                stock_oem_matrix(p, frozenset({"vendor.missing"}))
+            with self.assertRaises(ValueError):
+                stock_oem_matrix(p, frozenset({"android.hardware.memtrack"}))
+
+    def test_platform_level_rejected(self):
+        from veux_vintf import stock_oem_matrix
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "matrix.xml"
+            p.write_text('<compatibility-matrix type="framework" level="5"/>')
+            with self.assertRaises(ValueError):
+                stock_oem_matrix(p, frozenset())
