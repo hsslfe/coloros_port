@@ -57,14 +57,18 @@ jobs:
           PY
           export PATH="$RUNNER_TEMP/host/bin:$PATH" LD_LIBRARY_PATH="$RUNNER_TEMP/host/lib64"
           simg2img "$prefix/super.img" super.raw
+          head -c 4194304 super.raw > evidence/super-metadata-prefix.bin
+          stat -c %s super.raw > evidence/super-bytes.txt
           docker run --rm -v "$PWD/super.raw:/super.raw:ro" -v "$PWD/evidence:/out" alpine:3.20 \
             sh -ec 'apk add --no-cache android-tools >/dev/null
-                    lpdump --all /super.raw > /out/stock-super.txt
-                    lpdump --json /super.raw > /out/stock-super.json'
+                    lpdump --slot=0 /super.raw > /out/stock-super-a.txt
+                    lpdump --slot=1 /super.raw > /out/stock-super-b.txt
+                    lpdump --slot=0 --json /super.raw > /out/stock-super.json'
           for name in vbmeta vbmeta_system; do
             avbtool info_image --image "$prefix/$name.img" > "evidence/$name.txt"
           done
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: veux-stock-fastboot-layout
           path: ${{ runner.temp }}/evidence/
