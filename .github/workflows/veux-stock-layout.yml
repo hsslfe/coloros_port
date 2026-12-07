@@ -17,10 +17,18 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          for host in cdnorg.d.miui.com bn.d.miui.com bigota.d.miui.com; do
-            if curl --fail --location --retry 2 --connect-timeout 20 --max-time 900 "https://$host/OS1.0.9.0.TKCINXM/$IMAGE" -o stock.tgz &&
-               test "$(stat -c %s stock.tgz)" = 5148950756; then break; fi
+          if ! command -v aria2c >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y aria2
+          fi
+          mirrors=()
+          for host in cdnorg.d.miui.com bn.d.miui.com; do
+            mirrors+=("https://$host/OS1.0.9.0.TKCINXM/$IMAGE")
           done
+          aria2c --no-conf --continue=true --auto-file-renaming=false --file-allocation=none \
+            --split=12 --max-connection-per-server=6 --min-split-size=16M \
+            --connect-timeout=15 --timeout=45 --max-tries=4 --retry-wait=5 \
+            --summary-interval=30 --console-log-level=notice --out=stock.tgz "${mirrors[@]}"
           test "$(stat -c %s stock.tgz)" = 5148950756
           curl -fLsS --retry 3 https://github.com/hsslfe/coloros_port/releases/download/android16-hosttools/otatools.zip -o host.zip
           echo 'dc5f9b357fec4010f76190343be378c966cbda6924dec9e2576c980d0586dee1  host.zip' | sha256sum -c -
