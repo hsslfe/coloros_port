@@ -1,0 +1,9 @@
+# Run 29 parallel work
+
+Run 28 (47771748116) failed at EXT4 vendor shrink: resize2fs required a forced e2fsck. Run 29 (47773082134), pinned to e5e267ce9e0e99552cfe5915d1b4cf83a3af48b9, tests EROFS vendor conversion and stock DTB/DTBO checks. Do not interrupt it or dispatch a duplicate.
+
+The actual run 28 compatibility.json artifact 16038742853 lists 212 donor APK files in the policy scan scope (142 in my_stock), zero exact allowlist matches, 13 scan errors (and privileged paths were previously skipped). The new read-only inventory records identities, sizes, privileged paths and available badging details. This does not authorize deletion; review split sets, shared UID, signing, libraries, permissions, overlays, init and package dependencies before any removal. Real donor inventory requires the next CI run.
+
+The existing fastboot test archive emits super_empty.img and separate logical images, not a populated super.img. The new veux_super_image module prepares a populated sparse A-slot image, checks both metadata slots with lpdump, rejects conflicting or overlapping extents, and hashes logical contents directly from raw readback. It is NOT yet connected to the release workflow. Local fixture tests passed; real lpmake/simg2img/lpdump and on-device checks remain mandatory. Obtain lpdump from an already approved trusted host source, as in the stock layout workflow; check runner scratch space before integrating. Do not relax the checks to publish an artifact. Require unlocked matching Indian veux, active slot A, no pending snapshot, correct physical super size, explicit consent, no automatic wipes, and safe Windows/Linux scripts before using a populated-super package. Peux not yet verified.
+
+No ROM inputs, caches, firmware, AVB policy or workflow pins changed in this parallel work. Only advance the workflow revision after inspecting the actual outcome of run 29.
