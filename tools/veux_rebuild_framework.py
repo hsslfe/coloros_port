@@ -245,6 +245,14 @@ def rebuild(stage, reports, candidates):
     outputs = [candidates / (part + '.img') for part in PARTS]
     if any(p.exists() or p.is_symlink() for p in outputs):
         raise ValueError('framework output already exists')
+    # Keep the unchanged system_ext image visible in the stock kernel compatibility review.
+    system_ext = stage / 'donor/system_ext.img'
+    verified_image(system_ext, layout['ota_payload_metadata']['donor']['partitions']['system_ext'])
+    profile = {'system_ext': command(['dump.erofs', '-s', system_ext]),
+               'compression': 'legacy LZ4, 4096-byte physical clusters',
+               'stock_boot_sha256': '27686a2a9b701eebd45497a038977c6cc77e855a3c43820421b6d7e7f0d573a4',
+               'kernel_config_run': 47769717761}
+    (reports / 'erofs-target.json').write_text(json.dumps(profile, indent=2) + '\n')
     contexts, context_sources = collect_contexts(stage, layout)
     label_evidence = {'context_sources': context_sources, 'matrices': []}
     label_report_path = reports / 'framework-labels.json'
@@ -300,11 +308,14 @@ def rebuild(stage, reports, candidates):
                 archive = tmp / 'source.tar'
                 write_tar(archive, original, expected, data_edits, embedded)
                 print(part + ' tar archive prepared; building EROFS', flush=True)
-                command(['mkfs.erofs', '-zlz4hc,12', '-C', '65536',
+                command(['mkfs.erofs', '-zlz4hc,12', '-C', '4096',
+                         '-E', 'legacy-compress,^xattr-name-filter',
                          '--preserve-mtime', '--tar=f', output, archive])
                 size = output.stat().st_size
                 if size % 4096 or size + sum(x['bytes'] for x in result.values()) > budget:
-                    raise ValueError('rebuilt framework exceeds verified logical group budget')
+                    raise ValueError(f'{part} is {size} bytes; cumulative framework size '
+                                     f'{size + sum(x["bytes"] for x in result.values())}; '
+                                     f'available framework budget {budget} bytes')
                 command(['fsck.erofs', output])
                 with mount_image(output) as mounted:
                     compare(expected, inventory(mounted))
