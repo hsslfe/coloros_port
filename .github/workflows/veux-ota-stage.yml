@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: d294d6ff8a3c32bbb3040752f91ab7e52fa4d6df
+          ref: 11deed0f54700f065738560290659f1ce93c7ffd
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
-          sudo apt-get install -y aria2 aapt e2fsprogs
+          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils rsync
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
       - name: Restore checksum-pinned Android host tools
@@ -131,12 +131,8 @@ jobs:
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           sudo python3 tools/veux_audit.py "$RUNNER_TEMP/veux-stage" --aapt "$(command -v aapt)" --out "$RUNNER_TEMP/reports/compatibility.json"
-      - name: Check Android VINTF with activated APEX modules
-        id: vintf
-        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
-        timeout-minutes: 30
-        run: |
-          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json"
+      # Run 18 established the unmodified pinned baseline is incompatible.
+      # Validate the patched overlay and actual rebuilt images instead.
       - name: Validate Xiaomi OEM and legacy HAL matrix candidate with real VINTF
         id: vintf_oem
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
@@ -167,6 +163,18 @@ jobs:
         timeout-minutes: 45
         run: |
           sudo python3 tools/veux_rebuild_vendor.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates/vendor.img"
+      - name: Rebuild validated ColorOS system and product filesystems
+        id: framework_rebuild
+        if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.vendor_rebuild.outcome == 'success' && steps.vintf_oem.outcome == 'success' }}
+        timeout-minutes: 100
+        run: |
+          sudo python3 tools/veux_rebuild_framework.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates"
+      - name: Check actual reconstructed images with activated APEX modules
+        id: vintf
+        if: ${{ !cancelled() && steps.framework_rebuild.outcome == 'success' && steps.hosttools.outputs.available == 'true' }}
+        timeout-minutes: 30
+        run: |
+          sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json" --candidate-dir "$RUNNER_TEMP/veux-candidates"
       - name: Generate evidence-based Xiaomi device integration report
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
@@ -183,6 +191,7 @@ jobs:
           HOSTTOOLS_RESULT: ${{ steps.hosttools.outputs.available }}
           LAYOUT_RESULT: ${{ steps.layout.outcome }}
           VENDOR_REBUILD_RESULT: ${{ steps.vendor_rebuild.outcome }}
+          FRAMEWORK_REBUILD_RESULT: ${{ steps.framework_rebuild.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           DONOR_CACHE_HIT: ${{ steps.donor_cache.outputs.cache-hit }}
@@ -195,8 +204,8 @@ jobs:
           reports = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reports'
           rows = [('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
-                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('Static VINTF check', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
