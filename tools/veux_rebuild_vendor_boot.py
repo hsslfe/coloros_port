@@ -241,7 +241,7 @@ def main():
         edits = {}
         for i, name in enumerate(NAMES):
             old = originals[name]
-            new, _ = rewrite(old)
+            new, _ = rewrite(old, plan.get('oplus_plan'))
             label = f'vendor_boot-{i}-{Path(name).name}'
             rec = records[label]
             if sha(old.encode()) != rec['source_sha256'] or sha(new.encode()) != rec['candidate_sha256'] or (patches / (label + '.candidate')).read_bytes() != new.encode():

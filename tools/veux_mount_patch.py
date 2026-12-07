@@ -10,13 +10,14 @@ import subprocess
 import sys
 import tempfile
 from veux_vintf import mount_image
+from veux_oplus_mounts import apply_rows
 
 CORE = {"system", "system_ext", "product"}
 KEEP = {"vendor", "odm", "mi_ext"}
 REQUIRED_FLAGS = {"wait", "slotselect", "logical", "first_stage_mount"}
 
 
-def rewrite(text):
+def rewrite(text, oplus_plan=None):
     """Generate EROFS candidate while preserving AVB, encryption and hardware rows."""
     output = []
     changed = set()
@@ -51,7 +52,9 @@ def rewrite(text):
         output.append(line)
     if changed != CORE:
         raise ValueError("missing expected stock core mounts: " + ",".join(sorted(CORE - changed)))
-    return "".join(output), {"core_filesystems": sorted(changed),
+    updated = apply_rows("".join(output), oplus_plan)
+    return updated, {"oplus_mounts": sorted(r["partition"] for r in oplus_plan["rows"]) if oplus_plan else [],
+                     "core_filesystems": sorted(changed),
                              "disabled_stock_overlay_rows": removed_overlays}
 
 
@@ -59,8 +62,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def candidate(text, label, out):
-    updated, info = rewrite(text)
+def candidate(text, label, out, oplus_plan=None):
+    updated, info = rewrite(text, oplus_plan)
     out.mkdir(parents=True, exist_ok=True)
     path = out / (label + ".candidate")
     path.write_bytes(updated.encode())
@@ -136,6 +139,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--unpack-bootimg", type=Path, required=True)
     parser.add_argument("--magiskboot", type=Path, required=True)
+    parser.add_argument("--oplus-plan", type=Path)
     args = parser.parse_args()
     stage, out = args.stage.resolve(), args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -145,13 +149,19 @@ def main():
                            "Verify DTB first-stage mount configuration",
                            "Resolve OPLUS my_* mounts and SELinux contexts",
                            "Rebuild coherent verified-boot metadata; no AVB flags removed"]}
+    oplus_plan = None
+    if args.oplus_plan:
+        oplus_plan = json.loads(args.oplus_plan.read_text())
+        if oplus_plan.get("status") != "verified_mount_candidate":
+            raise ValueError("OPlus plan is not verified")
+        result["oplus_plan"] = oplus_plan
     try:
         with mount_image(stage / "base/vendor.img") as root:
             for name in ("fstab.default", "fstab.emmc"):
                 path = root / "etc" / name
                 if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
                     raise ValueError("missing or invalid stock vendor " + name)
-                result["patches"].append(candidate(path.read_bytes().decode("utf-8"), "vendor-" + name, out))
+                result["patches"].append(candidate(path.read_bytes().decode("utf-8"), "vendor-" + name, out, oplus_plan))
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         result["errors"].append("vendor: " + str(exc))
     try:
@@ -159,7 +169,7 @@ def main():
         result["ramdisk_fstabs"] = sorted(files)
         for index, (name, content) in enumerate(sorted(files.items())):
             if all(re.search(r"(?m)^\s*" + part + r"\s+/" + part + r"\s+", content) for part in CORE):
-                result["patches"].append(candidate(content, "vendor_boot-" + str(index) + "-" + Path(name).name, out))
+                result["patches"].append(candidate(content, "vendor_boot-" + str(index) + "-" + Path(name).name, out, oplus_plan))
         if not files:
             result["blockers"].append("No vendor_boot fstab found; inspect DTB and first-stage init")
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
