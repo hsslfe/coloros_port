@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: bf31cf6493ac0905bccb22d6178e54e68ab5776f
+          ref: 3155b5fa4373e4e18ec8a9ae8a0ef330387b73aa
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update -qq
-          sudo apt-get install -y aria2 aapt e2fsprogs erofs-utils lz4 build-essential autoconf automake libtool pkg-config liblz4-dev uuid-dev libselinux1-dev
+          sudo apt-get install -y secilc aria2 aapt e2fsprogs erofs-utils lz4 build-essential autoconf automake libtool pkg-config liblz4-dev uuid-dev libselinux1-dev
           mkdir -p "$RUNNER_TEMP/roms" "$RUNNER_TEMP/reports"
           df -h "$RUNNER_TEMP"
       # Ubuntu Noble's erofs-utils 1.7.1 lost PAX timestamp nanoseconds in
@@ -224,6 +224,10 @@ jobs:
         timeout-minutes: 30
         run: |
           sudo python3 tools/veux_vintf.py "$RUNNER_TEMP/veux-stage" --tool "$RUNNER_TEMP/modern-otatools/bin/checkvintf" --out "$RUNNER_TEMP/reports/vintf.json" --candidate-dir "$RUNNER_TEMP/veux-candidates"
+      - name: Compile split SELinux policy on reconstructed images
+        id: policy
+        if: ${{ !cancelled() && steps.framework_rebuild.outcome == 'success' }}
+        run: sudo python3 tools/veux_policy_check.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/veux-candidates" "$RUNNER_TEMP/reports/split-policy.json"
       - name: Generate evidence-based Xiaomi device integration report
         id: review
         if: ${{ !cancelled() && steps.stage.outcome == 'success' && steps.audit.outcome == 'success' }}
@@ -244,6 +248,7 @@ jobs:
           VENDOR_BOOT_REBUILD_RESULT: ${{ steps.vendor_boot_rebuild.outcome }}
           EROFS_PREFLIGHT_RESULT: ${{ steps.erofs_preflight.outcome }}
           EROFS_TOOLS_RESULT: ${{ steps.erofs_tools.outcome }}
+          POLICY_RESULT: ${{ steps.policy.outcome }}
           REVIEW_RESULT: ${{ steps.review.outcome }}
           MOUNT_PATCH_RESULT: ${{ steps.mountpatch.outcome }}
           OPLUS_MOUNTS_RESULT: ${{ steps.oplus_mounts.outcome }}
@@ -258,7 +263,7 @@ jobs:
           rows = [('Pinned EROFS source build', 'EROFS_TOOLS_RESULT'), ('Real EROFS metadata preflight', 'EROFS_PREFLIGHT_RESULT'), ('ColorOS acquisition', 'DONOR_RESULT'), ('Xiaomi acquisition', 'BASE_RESULT'),
                   ('Partition extraction', 'STAGE_RESULT'), ('Read-only audit', 'AUDIT_RESULT'),
                   ('Modern host tools available', 'HOSTTOOLS_RESULT'), ('VINTF on reconstructed images', 'VINTF_RESULT'), ('OEM matrix candidate check', 'VINTF_OEM_RESULT'),
-                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('OPlus first-stage mount integration', 'OPLUS_MOUNTS_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('Vendor boot reconstruction', 'VENDOR_BOOT_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
+                  ('OTA hash/group verification', 'LAYOUT_RESULT'), ('Reconstructed split SELinux policy', 'POLICY_RESULT'), ('Device integration report', 'REVIEW_RESULT'), ('OPlus first-stage mount integration', 'OPLUS_MOUNTS_RESULT'), ('Mount patch generation', 'MOUNT_PATCH_RESULT'), ('Vendor filesystem reconstruction', 'VENDOR_REBUILD_RESULT'), ('Vendor boot reconstruction', 'VENDOR_BOOT_REBUILD_RESULT'), ('ColorOS framework reconstruction', 'FRAMEWORK_REBUILD_RESULT'), ('ColorOS cache hit', 'DONOR_CACHE_HIT'),
                   ('Xiaomi cache hit', 'BASE_CACHE_HIT'), ('ColorOS cache save step', 'DONOR_SAVE_RESULT'),
                   ('Xiaomi cache save step', 'BASE_SAVE_RESULT')]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
@@ -267,7 +272,7 @@ jobs:
                   f.write(f'| {label} | {os.environ.get(key) or "not run"} |\n')
               p = reports / 'port-plan.json'
               if p.is_file():
-                  f.write('\n### Release blockers\n')
+                  f.write('\n### Preliminary worklist from input images (before reconstruction)\n')
                   for issue in json.loads(p.read_text())['release_blockers']:
                       f.write(f'- {issue}\n')
               p = reports / 'device-integration.json'
