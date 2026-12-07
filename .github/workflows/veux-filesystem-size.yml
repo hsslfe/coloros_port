@@ -1,0 +1,56 @@
+name: Measure veux framework filesystem space
+on:
+  workflow_dispatch:
+  push:
+    branches: [COS16/OOS16]
+    paths: ['.github/workflows/veux-filesystem-size.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 1ef15a340d76955539f8fac7fb23cb9f3f2bb70d
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/roms/donor.zip
+          key: veux-ota-donor-v1-624544b6059bea90849fbe41e643042d
+          fail-on-cache-miss: true
+      - name: Measure compressed images and ext4 copies of the same donor files
+        run: |
+          set -euo pipefail
+          tool="$PWD/bin/Linux/x86_64/payload-extract"
+          chmod +x "$tool"
+          cd "$RUNNER_TEMP"
+          echo 'ef7e0d1faca3e48f3274652be6016da084e0a08d6254a44808b300ade1f5018f  roms/donor.zip' | sha256sum -c -
+          parts=system,system_ext,product,my_bigball,my_carrier,my_engineering,my_heytap,my_manifest,my_product,my_region,my_stock
+          mkdir measured mounted
+          "$tool" extract -p "$parts" -o measured roms/donor.zip
+          rm roms/donor.zip
+          touch comparison.tsv
+          trap 'mountpoint -q mounted && sudo umount mounted || true' EXIT
+          for image in measured/*.img; do
+            sudo mount -t erofs -o ro,loop,nosuid,nodev,noexec "$image" mounted
+            # The sparse scratch image is sized above the total file length to allow population.
+            logical=$(sudo du -sx --apparent-size -B1 mounted | cut -f1)
+            blocks=$(( (logical + logical / 4 + 134217728 + 4095) / 4096 ))
+            sudo mke2fs -q -F -t ext4 -b 4096 -m 0 -O '^has_journal' -d mounted trial.ext4 "$blocks"
+            sudo umount mounted
+            sudo e2fsck -fn trial.ext4
+            sudo resize2fs -M trial.ext4
+            sudo e2fsck -fn trial.ext4
+            printf '%s\t%s\t%s\t%s\n' "$(basename "$image" .img)" "$(stat -c %s "$image")" "$logical" "$(stat -c %s trial.ext4)" | tee -a comparison.tsv
+            sudo rm trial.ext4
+          done
+          echo 'Each donor tree was copied to its own minimized ext4 image. Figures precede AVB, stock vendor integration, and any cross-tree block sharing.' >> "$GITHUB_STEP_SUMMARY"
+          awk '{s+=$2;e+=$4} END {printf "Source images: %.0f bytes. Measured ext4 copies: %.0f bytes.\n",s,e}' comparison.tsv >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: veux-filesystem-size
+          path: ${{ runner.temp }}/comparison.tsv
+          if-no-files-found: warn
