@@ -40,13 +40,14 @@ jobs:
           cd "$RUNNER_TEMP"
           mkdir -p evidence
           prefix=veux_in_global_images_OS1.0.9.0.TKCINXM_13.0/images
-          tar xzf stock.tgz "$prefix/super.img" "$prefix/vbmeta.img" "$prefix/vbmeta_system.img"
+          tar xzf stock.tgz "$prefix/boot.img" "$prefix/super.img" "$prefix/vbmeta.img" "$prefix/vbmeta_system.img"
           sha256sum stock.tgz > evidence/stock-archive.sha256
           rm stock.tgz
           python3 - "$prefix" <<'PY'
           import hashlib, pathlib, sys
           root = pathlib.Path(sys.argv[1])
-          expected = {'vbmeta': (8192, 'c29c5a8d41a62e70d59fc69e2450ff89598347a8b39c792207cdec2a078fb4cc'),
+          expected = {'boot': (134217728, '27686a2a9b701eebd45497a038977c6cc77e855a3c43820421b6d7e7f0d573a4'),
+                      'vbmeta': (8192, 'c29c5a8d41a62e70d59fc69e2450ff89598347a8b39c792207cdec2a078fb4cc'),
                       'vbmeta_system': (4096, '97960b4e7030b0edefeb5738ab6572abdaf0c9eaa8e66ddf32a5caa5811de497')}
           for name, (size, digest) in expected.items():
               data = (root / (name + '.img')).read_bytes()
@@ -67,6 +68,33 @@ jobs:
           for name in vbmeta vbmeta_system; do
             avbtool info_image --image "$prefix/$name.img" > "evidence/$name.txt"
           done
+      - name: Check stock boot kernel configuration for EROFS and LZ4
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          prefix=veux_in_global_images_OS1.0.9.0.TKCINXM_13.0/images
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/torvalds/linux/v6.12/scripts/extract-ikconfig -o extract-ikconfig
+          test "$(git hash-object extract-ikconfig)" = "8df33e7d6daa3122856aa10b54995f56d058da30"
+          python3 - "$prefix/boot.img" <<'PY'
+          import pathlib, struct, sys
+          with open(sys.argv[1], 'rb') as f:
+              header = f.read(4096)
+              if header[:8] != b'ANDROID!':
+                  raise ValueError('Invalid boot image magic')
+              version = struct.unpack_from('<I', header, 40)[0]
+              if version not in range(5):
+                  raise ValueError('Unknown Android boot header')
+              offset = 4096 if version >= 3 else struct.unpack_from('<I', header, 36)[0]
+              size = struct.unpack_from('<I', header, 8)[0]
+              if not (2048 <= offset <= 65536 and 0 < size <= pathlib.Path(sys.argv[1]).stat().st_size - offset):
+                  raise ValueError('Invalid kernel bounds')
+              f.seek(offset)
+              pathlib.Path('stock-kernel').write_bytes(f.read(size))
+          PY
+          sudo apt-get install -y lz4 lzop
+          sh extract-ikconfig stock-kernel > evidence/stock-kernel.config
+          grep -E '^(CONFIG_EROFS|# CONFIG_EROFS|CONFIG_(LZ4|IKCONFIG))' evidence/stock-kernel.config > evidence/kernel-erofs.txt
+          cat evidence/kernel-erofs.txt
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
