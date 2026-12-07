@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 0296db5860d67675eb0ee5b3a4b5c2480a043943
+          ref: e5e267ce9e0e99552cfe5915d1b4cf83a3af48b9
           persist-credentials: false
       - name: Validate porting tools
         run: |
@@ -205,7 +205,7 @@ jobs:
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.mountpatch.outcome == 'success' }}
         timeout-minutes: 45
         run: |
-          sudo python3 tools/veux_rebuild_vendor.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates/vendor.img"
+          sudo env "PATH=$RUNNER_TEMP/erofs-tools/bin:/usr/sbin:/usr/bin:/sbin:/bin" python3 tools/veux_rebuild_vendor.py "$RUNNER_TEMP/veux-stage" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/veux-candidates/vendor.img"
       - name: Reconstruct Xiaomi vendor_boot with validated EROFS mount configuration
         id: vendor_boot_rebuild
         if: ${{ !cancelled() && steps.layout.outcome == 'success' && steps.mountpatch.outcome == 'success' && steps.vendor_rebuild.outcome == 'success' }}
