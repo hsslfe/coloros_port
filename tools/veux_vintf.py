@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from veux_legacy_matrix import legacy_matrices
 
 PARTITIONS = {"system": "donor", "system_ext": "donor", "product": "donor",
               "vendor": "base", "odm": "base"}
@@ -170,7 +171,7 @@ def stock_oem_matrix(source, names):
 
 
 @contextmanager
-def matrix_overlay(root, fragment):
+def matrix_overlay(root, fragment, replacements=None):
     # A temporary bind mount changes only the VINTF directory view; neither
     # verified donor image nor stock image is modified.
     directory = root / "etc/vintf"
@@ -184,6 +185,13 @@ def matrix_overlay(root, fragment):
         if dest.exists() or dest.is_symlink():
             raise ValueError("OEM matrix filename already exists")
         dest.write_bytes(fragment)
+        for name, data in (replacements or {}).items():
+            if name not in ("compatibility_matrix.5.xml", "compatibility_matrix.7.xml"):
+                raise ValueError("Unexpected platform matrix replacement")
+            target = view / name
+            if target.is_symlink() or not target.is_file():
+                raise ValueError("Invalid platform matrix in candidate view: " + name)
+            target.write_bytes(data)
         proc = run(["mount", "--bind", str(view), str(directory)])
         if proc.returncode:
             raise RuntimeError("Matrix bind mount failed: " + proc.stderr.strip())
@@ -206,11 +214,18 @@ def prepare_oem_matrices(stage, roots, stack, out):
         fragment = stock_oem_matrix(source, names)
         target = out / (part + "-compatibility_matrix.veux_oem.xml")
         target.write_bytes(fragment)
-        stack.enter_context(matrix_overlay(roots[part], fragment))
+        replacements = {}
+        legacy_reports = []
+        if part == "system":
+            replacements, legacy_reports = legacy_matrices(stock, roots[part], roots["vendor"])
+            for name, data in replacements.items():
+                (out / ("system-" + name)).write_bytes(data)
+        stack.enter_context(matrix_overlay(roots[part], fragment, replacements))
         reports.append({"partition": part, "source": "base/" + part + "/etc/vintf/" + filename,
                         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                         "fragment_sha256": hashlib.sha256(fragment).hexdigest(),
-                        "names": sorted(names), "file": target.name})
+                        "names": sorted(names), "file": target.name,
+                        "legacy_platform_candidates": legacy_reports})
     return reports
 
 
@@ -224,7 +239,7 @@ def check(stage, tool, matrix_out=None):
                 mount = stack.enter_context(mount_image(stage / role / (part + ".img")))
                 roots[part] = root_for(mount, part)
             if matrix_out is not None:
-                result["scope"] = "OEM matrix overlay candidate only; not rebuilt images; no kernel, ABI or boot validation."
+                result["scope"] = "Source-backed OEM and legacy platform matrix overlay candidate only; not rebuilt images; no kernel, ABI or boot validation."
                 result["oem_matrix_candidate"] = prepare_oem_matrices(stage, roots, stack, matrix_out)
             env = os.environ.copy()
             libraries = (tool.parent / "lib", tool.parent.parent / "lib64",

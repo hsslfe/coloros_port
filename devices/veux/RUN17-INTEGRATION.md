@@ -1,0 +1,7 @@
+# Run 17 follow-up
+
+Run 17 (47749799764) passed 46 tool tests, all three caches, image hash/group verification, 34 APEX activations and vendor reconstruction. Its unmodified static VINTF check reported 28 unmatched instances; the stock OEM matrix overlay reduced this to two: android.hardware.memtrack@1.0::IMemtrack/default and android.hardware.vibrator.IVibrator/vibratorfeature (@1).
+
+The run's compatibility.json proves that the Xiaomi vendor targets FCM 5 and that its original level 5 framework matrix includes optional HIDL IMemtrack/default 1.0, while its original level 7 matrix includes optional AIDL IVibrator/vibratorfeature 1-2. The new candidate copies only these exact source declarations to the matching donor FCM levels, preserving all other donor matrix fields. It refuses changed or ambiguous source entries and emits hashes for stock, donor and patched XML. Six synthetic local unit tests of selection and preservation passed. The actual mounted image and VINTF test still require CI. These declarations alone do not prove HIDL/AIDL clients, kernel, SELinux or hardware behavior; verify runtime integration separately. This is a temporary candidate view, not a rebuilt system image. Do not package it or mark it flashable.
+
+Next steps after successful validation: integrate the checked matrix files into the donor filesystem preserving labels and metadata, reconstruct vendor_boot ramdisks, validate actual filesystem and super geometry, resolve AVB and installer with release gates; do not treat static VINTF alone as evidence of bootability.
